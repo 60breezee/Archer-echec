@@ -40,12 +40,6 @@ export function formatTermination(result) {
   return TERMINATIONS[result?.termination] || result?.reason || "";
 }
 
-export function formatRatingDelta(delta) {
-  if (typeof delta !== "number") {
-    return "";
-  }
-  return (delta > 0 ? "+" : delta < 0 ? "−" : "±") + Math.abs(delta);
-}
 
 export function formatMode(mode) {
   switch (mode) {

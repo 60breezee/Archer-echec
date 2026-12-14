@@ -36,7 +36,7 @@ export const MODE_CARDS = [
   {
     id: GAME_MODES.ONLINE,
     title: "En ligne",
-    subtitle: "Matchmaking, temps réel, ELO et chat",
+    subtitle: "Matchmaking, temps réel et chat",
     accent: "#E8B65A",
     pieces: ["wR", "bR"]
   }

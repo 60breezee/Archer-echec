@@ -18,7 +18,7 @@ function AuthPanel() {
         <p className="eyebrow">Compte actif</p>
         <h3>{user.username}</h3>
         <p className="muted">
-          Connecté avec un rating actuel de {user.rating} ELO. Lance une partie locale, IA ou en
+          Tu es connecté. Lance une partie locale, IA ou en
           ligne depuis l’écran de jeu.
         </p>
       </section>

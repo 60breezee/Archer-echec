@@ -487,7 +487,10 @@ function GameScreen() {
     if (game.mode === GAME_MODES.AI) {
       return color === humanColor ? "Toi" : engineLabel;
     }
-    return game.mode === GAME_MODES.ONLINE ? "En attente" : "Joueur local";
+    if (game.mode === GAME_MODES.ONLINE) {
+      return myColor === color ? "Toi" : "Adversaire";
+    }
+    return "Joueur local";
   };
   const presenceFor = (color) => (game.mode === GAME_MODES.ONLINE && isOngoing ? presence[color] : null);
   const canResign = isOngoing && (game.mode !== GAME_MODES.ONLINE || Boolean(myColor));
@@ -578,7 +581,6 @@ function GameScreen() {
             <p className="eyebrow">Partie</p>
             <strong>
               {formatMode(game.mode)}
-              {game.isRated ? " · classée" : ""}
             </strong>
           </div>
           <h2 className="game-status-panel__title" aria-live="polite">

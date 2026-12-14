@@ -66,7 +66,6 @@ function AppShell({ children }) {
               </span>
               <div>
                 <strong>{user.username}</strong>
-                <small>{user.rating} ELO</small>
               </div>
             </div>
             <button type="button" className="button button--ghost" onClick={handleSignOut}>

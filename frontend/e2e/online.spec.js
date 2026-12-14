@@ -26,6 +26,9 @@ test("partie en ligne réelle entre deux navigateurs (WebSocket)", async ({ brow
   await expect(pageA).toHaveURL(/\/game\//);
   await expect(pageB).toHaveURL(/\/game\//);
   expect(pageA.url()).toBe(pageB.url());
+  // ELO masqué partout dans l’interface (toujours calculé côté serveur).
+  await expect(pageA.locator("body")).not.toContainText(/ELO/);
+  await expect(pageB.locator("body")).not.toContainText(/ELO/);
 
   // Qui a les blancs ? Le plateau est orienté du côté du joueur.
   const whiteBanner = pageA.locator(".player-banner").last();
@@ -79,7 +82,7 @@ test("partie en ligne réelle entre deux navigateurs (WebSocket)", async ({ brow
   await clickMove(black, "b8", "c6");
   await expect.poll(() => moveCount(white)).toBe(4);
 
-  // Fin de partie : les noirs abandonnent, les deux écrans le voient, ELO mis à jour.
+  // Fin de partie : les noirs abandonnent, les deux écrans le voient, écran de résultat sans ELO.
   await black.getByRole("button", { name: "Abandonner" }).click();
   await black.getByRole("button", { name: "Confirmer l’abandon" }).click();
   await expect(white.locator(".game-status-panel__title")).toHaveText("Victoire des blancs");
@@ -88,8 +91,9 @@ test("partie en ligne réelle entre deux navigateurs (WebSocket)", async ({ brow
   await shot(pageB, "13-fin-en-ligne-mobile");
 
   await white.getByRole("button", { name: "Voir le résultat" }).click();
-  await expect(white.getByText("+20")).toBeVisible();
-  await shot(white, "14-resultat-elo-" + (aIsWhite ? "desktop" : "mobile"));
+  await expect(white.getByRole("heading", { name: "Victoire des blancs" })).toBeVisible();
+  await expect(white.locator("body")).not.toContainText(/ELO/);
+  await shot(white, "14-resultat-" + (aIsWhite ? "desktop" : "mobile"));
 
   await whiteContext.close();
   await blackContext.close();

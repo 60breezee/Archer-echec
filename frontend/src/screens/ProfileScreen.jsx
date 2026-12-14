@@ -59,7 +59,7 @@ function ProfileScreen() {
       <section className="panel">
         <p className="eyebrow">Profil</p>
         <h2>Connexion requise</h2>
-        <p className="muted">Crée un compte pour suivre ton ELO, ton historique et tes statistiques.</p>
+        <p className="muted">Crée un compte pour suivre ton historique et tes statistiques.</p>
         <Link to="/" className="button button--primary">
           Aller à l’accueil
         </Link>
@@ -84,16 +84,16 @@ function ProfileScreen() {
         <h2>{user.username}</h2>
         <div className="profile-stats">
           <article>
-            <strong>{dashboard.profile.rating}</strong>
-            <span>ELO</span>
-          </article>
-          <article>
             <strong>{dashboard.profile.gamesPlayed}</strong>
             <span>Parties</span>
           </article>
           <article>
             <strong>{dashboard.profile.wins}</strong>
             <span>Victoires</span>
+          </article>
+          <article>
+            <strong>{dashboard.profile.losses}</strong>
+            <span>Défaites</span>
           </article>
         </div>
 
@@ -165,7 +165,7 @@ function ProfileScreen() {
             <article key={entry.id} className="leaderboard-row">
               <span>#{index + 1}</span>
               <strong>{entry.username}</strong>
-              <span>{entry.rating} ELO</span>
+              <span>{entry.wins} victoire{entry.wins > 1 ? "s" : ""}</span>
             </article>
           ))}
         </div>

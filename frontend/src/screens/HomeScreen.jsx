@@ -16,8 +16,8 @@ function HomeScreen() {
       <header className="home-head">
         <h1>Une table, un échiquier, une partie.</h1>
         <p className="hero__copy">
-          Jouez en local, affrontez Stockfish ou défiez un joueur en ligne. Chaque partie classée
-          met votre ELO à jour.
+          Jouez en local, affrontez Stockfish ou défiez un joueur en ligne. Chaque partie
+          compte dans votre historique.
         </p>
       </header>
 

@@ -3,7 +3,7 @@ import { formatClock } from "../utils/format";
 function PlayerBanner({ label, player, active, timeLeft, fallbackSubtitle = "Joueur local", presence = null }) {
   const isLow = active && timeLeft > 0 && timeLeft < 30000;
   const name = player?.username || label;
-  const subtitle = player?.rating ? player.rating + " ELO" : fallbackSubtitle;
+  const subtitle = fallbackSubtitle;
 
   return (
     <div className={"player-banner " + (active ? "is-active" : "")}>
