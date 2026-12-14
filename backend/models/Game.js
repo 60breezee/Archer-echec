@@ -97,6 +97,10 @@ const gameSchema = new mongoose.Schema(
       score: {
         type: String,
         default: "*"
+      },
+      ratingChange: {
+        white: { type: Number, default: null },
+        black: { type: Number, default: null }
       }
     },
     clocks: {
@@ -134,5 +138,6 @@ const gameSchema = new mongoose.Schema(
 
 gameSchema.index({ whitePlayer: 1, createdAt: -1 });
 gameSchema.index({ blackPlayer: 1, createdAt: -1 });
+gameSchema.index({ mode: 1, status: 1 });
 
 module.exports = mongoose.model("Game", gameSchema);

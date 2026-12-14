@@ -1,4 +1,5 @@
-function sanitizeUser(user) {
+// L’e-mail n’est renvoyé qu’à son propriétaire (option self).
+function sanitizeUser(user, { self = false } = {}) {
   if (!user) {
     return null;
   }
@@ -6,7 +7,7 @@ function sanitizeUser(user) {
   return {
     id: user._id || user.id,
     username: user.username,
-    email: user.email,
+    ...(self ? { email: user.email } : {}),
     avatar: user.avatar,
     rating: user.rating,
     gamesPlayed: user.gamesPlayed,
