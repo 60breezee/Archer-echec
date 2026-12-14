@@ -1,5 +1,16 @@
-export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || "http://localhost:5000";
+const isLocalDev = import.meta.env.DEV;
+
+export const API_URL =
+  import.meta.env.VITE_API_URL || (isLocalDev ? "http://localhost:5000/api" : "/api");
+export const SOCKET_URL =
+  import.meta.env.VITE_SOCKET_URL || (isLocalDev ? "http://localhost:5000" : window.location.origin);
+
+if (!isLocalDev && (!import.meta.env.VITE_API_URL || !import.meta.env.VITE_SOCKET_URL)) {
+  console.warn(
+    "VITE_API_URL / VITE_SOCKET_URL non definies : le frontend appellera sa propre origine. " +
+      "Definissez-les dans les variables d'environnement de l'hebergeur."
+  );
+}
 
 export const GAME_MODES = {
   LOCAL: "local",

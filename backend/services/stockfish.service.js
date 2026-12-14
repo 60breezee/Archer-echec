@@ -5,13 +5,24 @@ const AppError = require("../utils/AppError");
 function createEngineProcess() {
   const enginePath = process.env.STOCKFISH_PATH;
 
-  if (!enginePath) {
-    return null;
+  // Binaire Stockfish natif installe sur le serveur.
+  if (enginePath) {
+    return spawn(enginePath, [], {
+      stdio: ["pipe", "pipe", "pipe"]
+    });
   }
 
-  return spawn(enginePath, [], {
-    stdio: ["pipe", "pipe", "pipe"]
-  });
+  // Sinon, Stockfish WebAssembly fourni par le paquet npm "stockfish"
+  // (deja dans les dependances), lance via Node. Utile sur les hebergeurs
+  // ou l'on ne peut pas installer de binaire natif.
+  try {
+    const bundledEngine = require.resolve("stockfish/bin/stockfish-18-lite-single.js");
+    return spawn(process.execPath, [bundledEngine], {
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+  } catch (error) {
+    return null;
+  }
 }
 
 function mapDifficulty(level = 8) {
