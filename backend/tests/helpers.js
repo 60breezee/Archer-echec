@@ -3,7 +3,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET_TEST || "test-secret-test-secret
 process.env.CLIENT_URLS = "http://localhost:5173";
 
 const mongoose = require("mongoose");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryServer } = require("mongodb-memory-server-core");
 
 let mongo = null;
 

@@ -2,7 +2,7 @@
 // de bout en bout, sans jamais toucher la base de production.
 // Usage : npm run dev:memory   (PORT, CLIENT_URLS facultatifs)
 const crypto = require("crypto");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryServer } = require("mongodb-memory-server-core");
 
 async function main() {
   const mongo = await MongoMemoryServer.create();
