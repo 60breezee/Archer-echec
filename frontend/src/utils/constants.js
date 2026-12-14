@@ -28,7 +28,7 @@ export const MODE_CARDS = [
   },
   {
     id: GAME_MODES.AI,
-    title: "Contre l'IA",
+    title: "Contre l’IA",
     subtitle: "Stockfish avec difficulté réglable",
     accent: "#E8B65A",
     pieces: ["bN"]

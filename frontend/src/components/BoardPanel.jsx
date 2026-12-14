@@ -18,6 +18,7 @@ function BoardPanel({
   boardTheme,
   onPieceDrop,
   onSquareClick,
+  isDraggablePiece,
   selectedSquare,
   legalTargets,
   lastMove = null,
@@ -132,6 +133,7 @@ function BoardPanel({
             position={position}
             boardOrientation={boardOrientation}
             arePiecesDraggable
+            isDraggablePiece={isDraggablePiece}
             onPieceDrop={onPieceDrop}
             onSquareClick={onSquareClick}
             animationDuration={boardTheme.animation}

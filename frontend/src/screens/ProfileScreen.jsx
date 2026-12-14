@@ -13,6 +13,8 @@ function ProfileScreen() {
     avatar: ""
   });
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -33,9 +35,13 @@ function ProfileScreen() {
 
   async function handleSave(event) {
     event.preventDefault();
+    setError("");
+    setSaved(false);
+    setSaving(true);
 
     try {
       const response = await updateProfile(form);
+      setSaved(true);
       setUser(response.user);
       setDashboard((current) => ({
         ...current,
@@ -43,6 +49,8 @@ function ProfileScreen() {
       }));
     } catch (saveError) {
       setError(saveError.message);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -60,7 +68,13 @@ function ProfileScreen() {
   }
 
   if (!dashboard) {
-    return <section className="panel">Chargement du profil...</section>;
+    return error ? (
+      <section className="panel">
+        <p className="form-error" role="alert">{error}</p>
+      </section>
+    ) : (
+      <section className="panel" aria-busy="true">Chargement du profil…</section>
+    );
   }
 
   return (
@@ -85,9 +99,12 @@ function ProfileScreen() {
 
         <form className="profile-form" onSubmit={handleSave}>
           <label>
-            <span>Avatar URL</span>
+            <span>Avatar (URL https)</span>
             <input
-              type="text"
+              type="url"
+              inputMode="url"
+              maxLength={500}
+              placeholder="https://…"
               value={form.avatar}
               onChange={(event) => setForm((current) => ({ ...current, avatar: event.target.value }))}
             />
@@ -96,6 +113,8 @@ function ProfileScreen() {
             <span>Pays</span>
             <input
               type="text"
+              maxLength={56}
+              autoComplete="country-name"
               value={form.country}
               onChange={(event) => setForm((current) => ({ ...current, country: event.target.value }))}
             />
@@ -104,13 +123,15 @@ function ProfileScreen() {
             <span>Bio</span>
             <textarea
               rows="4"
+              maxLength={180}
               value={form.bio}
               onChange={(event) => setForm((current) => ({ ...current, bio: event.target.value }))}
             />
           </label>
-          {error && <p className="form-error">{error}</p>}
-          <button type="submit" className="button button--primary">
-            Mettre à jour
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {saved && <p className="form-success" role="status">Profil mis à jour.</p>}
+          <button type="submit" className="button button--primary" disabled={saving}>
+            {saving ? "Enregistrement…" : "Mettre à jour"}
           </button>
         </form>
       </section>
@@ -122,11 +143,12 @@ function ProfileScreen() {
         </div>
 
         <div className="history-table">
+          {!dashboard.recentGames.length && <p className="muted">Aucune partie pour le moment.</p>}
           {dashboard.recentGames.map((entry) => (
             <Link key={entry.id} to={`/result/${entry.id}`} className="history-row history-row--link">
               <span>{formatMode(entry.mode)}</span>
               <span>{formatResult(entry.result)}</span>
-              <span>{entry.result.score}</span>
+              <span>{entry.result?.score || "*"}</span>
             </Link>
           ))}
         </div>

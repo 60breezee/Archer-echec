@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Chess } from "chess.js";
 import BoardPanel from "../components/BoardPanel";
 import MoveHistory from "../components/MoveHistory";
@@ -10,8 +10,19 @@ import { useAuth } from "../hooks/useAuth";
 import { getGame, playMove, requestAiMove, resignGame } from "../services/game.service";
 import { getSocket } from "../services/socket.service";
 import { BOARD_THEMES, GAME_MODES } from "../utils/constants";
-import { formatMode, formatResult } from "../utils/format";
+import { formatMode, formatResult, formatTermination } from "../utils/format";
 import { findKingSquare } from "../utils/board";
+
+const idOf = (player) => (player ? String(player._id || player.id || player) : null);
+
+function readSavedTheme() {
+  try {
+    const saved = window.localStorage.getItem("archer_board_theme");
+    return BOARD_THEMES.some((theme) => theme.id === saved) ? saved : BOARD_THEMES[0].id;
+  } catch {
+    return BOARD_THEMES[0].id;
+  }
+}
 
 function GameScreen() {
   const { gameId } = useParams();
@@ -19,222 +30,308 @@ function GameScreen() {
   const { user } = useAuth();
   const [game, setGame] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [selectedSquare, setSelectedSquare] = useState("");
   const [legalTargets, setLegalTargets] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
   const [pendingPromotion, setPendingPromotion] = useState(null);
-  const [isCompactLayout, setIsCompactLayout] = useState(false);
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isCompactLayout, setIsCompactLayout] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 860px)").matches
+  );
+  const [isHistoryOpen, setIsHistoryOpen] = useState(() => !isCompactLayout);
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const [boardThemeId, setBoardThemeId] = useState(() => {
-    const savedTheme =
-      typeof window !== "undefined" ? window.localStorage.getItem("archer_board_theme") : null;
-    return BOARD_THEMES.some((theme) => theme.id === savedTheme) ? savedTheme : BOARD_THEMES[0].id;
-  });
-  const [clockSnapshot, setClockSnapshot] = useState({
-    whiteRemainingMs: 0,
-    blackRemainingMs: 0
-  });
-  const aiBusyRef = useRef(false);
+  const [confirmResign, setConfirmResign] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [aiThinking, setAiThinking] = useState(false);
+  const [connection, setConnection] = useState("connected");
+  const [presence, setPresence] = useState({ w: null, b: null });
+  const [boardKey, setBoardKey] = useState(0);
+  const [boardThemeId, setBoardThemeId] = useState(readSavedTheme);
+  const [now, setNow] = useState(() => Date.now());
+  const clockOffsetRef = useRef(0);
+  const chatOpenerRef = useRef(null);
 
-  const chess = useMemo(() => new Chess(game?.currentFen || undefined), [game?.currentFen]);
+  // Met à jour la partie et recale l’horloge locale sur l’heure du serveur.
+  const receiveGame = useCallback((nextGame) => {
+    if (nextGame?.serverNow) {
+      clockOffsetRef.current = new Date(nextGame.serverNow).getTime() - Date.now();
+    }
+    setGame(nextGame);
+    setChatMessages(nextGame?.chat || []);
+  }, []);
+
+  const chess = useMemo(() => {
+    try {
+      return new Chess(game?.currentFen || undefined);
+    } catch {
+      return new Chess();
+    }
+  }, [game?.currentFen]);
   const activeColor = chess.turn();
 
-  const playerColor = useMemo(() => {
+  const myColor = useMemo(() => {
     if (!user || !game) {
-      return "white";
+      return null;
     }
-
-    if (game.whitePlayer?.id === user.id || game.whitePlayer?._id === user.id) {
-      return "white";
+    if (idOf(game.whitePlayer) === String(user.id)) {
+      return "w";
     }
-
-    if (game.blackPlayer?.id === user.id || game.blackPlayer?._id === user.id) {
-      return "black";
+    if (idOf(game.blackPlayer) === String(user.id)) {
+      return "b";
     }
-
-    return "white";
+    return null;
   }, [game, user]);
 
-  const boardOrientation = playerColor === "black" ? "black" : "white";
+  const humanColor = game?.mode === GAME_MODES.AI ? (game.whitePlayer ? "w" : "b") : null;
+  const orientationColor = game?.mode === GAME_MODES.ONLINE ? myColor : humanColor;
+  const boardOrientation = orientationColor === "b" ? "black" : "white";
+  const isOngoing = game?.status === "ongoing";
+  const isParticipant = game?.mode === GAME_MODES.ONLINE ? Boolean(myColor) : true;
+
   const boardTheme = useMemo(
     () => BOARD_THEMES.find((theme) => theme.id === boardThemeId) || BOARD_THEMES[0],
     [boardThemeId]
   );
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    try {
       window.localStorage.setItem("archer_board_theme", boardThemeId);
+    } catch {
+      // Stockage indisponible : le thème reste valable pour la session.
     }
   }, [boardThemeId]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(max-width: 860px)");
-
     const updateLayout = (query) => {
-      const compact = query.matches;
-      setIsCompactLayout(compact);
-      setIsHistoryOpen(!compact);
-
-      if (!compact) {
+      setIsCompactLayout(query.matches);
+      setIsHistoryOpen(!query.matches);
+      if (!query.matches) {
         setIsChatOpen(false);
       }
     };
-
-    updateLayout(mediaQuery);
     mediaQuery.addEventListener("change", updateLayout);
-
-    return () => {
-      mediaQuery.removeEventListener("change", updateLayout);
-    };
+    return () => mediaQuery.removeEventListener("change", updateLayout);
   }, []);
 
+  // Chargement initial (et à chaque changement d’URL).
   useEffect(() => {
-    async function loadGame() {
-      try {
-        const response = await getGame(gameId);
-        setGame(response.game);
-        setChatMessages(response.game.chat || []);
-      } catch (loadError) {
-        setError(loadError.message);
-      } finally {
-        setLoading(false);
-      }
-    }
+    let cancelled = false;
+    setLoading(true);
+    setLoadError("");
+    setGame(null);
 
-    loadGame();
-  }, [gameId]);
+    getGame(gameId)
+      .then((response) => {
+        if (!cancelled) {
+          receiveGame(response.game);
+        }
+      })
+      .catch((requestError) => {
+        if (!cancelled) {
+          setLoadError(requestError.message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
 
+    return () => {
+      cancelled = true;
+    };
+  }, [gameId, receiveGame]);
+
+  // Temps réel : rejoindre la salle, et la rejoindre à nouveau après chaque reconnexion.
+  const gameMode = game?.mode;
   useEffect(() => {
-    if (!game || game.mode !== GAME_MODES.ONLINE) {
+    if (gameMode !== GAME_MODES.ONLINE) {
       return undefined;
     }
 
-    const token = localStorage.getItem("archer_token");
-    const socket = getSocket(token);
+    const socket = getSocket();
 
     if (!socket) {
-      setError("Connexion requise pour suivre une partie en ligne.");
+      setError("Connecte-toi pour suivre une partie en ligne.");
       return undefined;
     }
 
-    socket.emit("game:join", { gameId });
-
+    const join = () => {
+      setConnection("connected");
+      socket.emit("game:join", { gameId });
+    };
+    const handleDisconnect = () => setConnection("reconnecting");
+    const handleConnectError = () => setConnection("reconnecting");
     const handleState = ({ game: nextGame }) => {
-      setGame(nextGame);
-      setChatMessages(nextGame.chat || []);
+      if (String(nextGame?.id) === String(gameId)) {
+        receiveGame(nextGame);
+        setError("");
+      }
     };
-
-    const handleChat = (message) => {
-      setChatMessages((current) => [...current, message]);
-    };
-
+    const handleChat = (message) => setChatMessages((current) => [...current, message]);
     const handleError = ({ message }) => {
       setError(message);
+      setBoardKey((key) => key + 1);
+      setSubmitting(false);
+    };
+    const handlePresence = ({ color, online }) => {
+      if (color === "w" || color === "b") {
+        setPresence((current) => ({ ...current, [color]: online }));
+      }
     };
 
+    if (socket.connected) {
+      join();
+    }
+
+    socket.on("connect", join);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleConnectError);
     socket.on("game:state", handleState);
     socket.on("game:chat", handleChat);
     socket.on("game:error", handleError);
+    socket.on("game:presence", handlePresence);
 
     return () => {
+      socket.emit("game:leave", { gameId });
+      socket.off("connect", join);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleConnectError);
       socket.off("game:state", handleState);
       socket.off("game:chat", handleChat);
       socket.off("game:error", handleError);
+      socket.off("game:presence", handlePresence);
     };
-  }, [game?.mode, gameId]);
+  }, [gameMode, gameId, receiveGame]);
 
+  // Une seule horloge d’affichage, recalée sur le serveur ; elle s’arrête quand la partie est finie.
   useEffect(() => {
+    if (!isOngoing) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(timer);
+  }, [isOngoing]);
+
+  const clockSnapshot = useMemo(() => {
     if (!game?.clocks) {
+      return { whiteRemainingMs: 0, blackRemainingMs: 0 };
+    }
+    const { whiteRemainingMs, blackRemainingMs, activeColor: clockColor, lastTickAt } = game.clocks;
+    if (!isOngoing) {
+      return { whiteRemainingMs, blackRemainingMs };
+    }
+    const elapsed = Math.max(0, now + clockOffsetRef.current - new Date(lastTickAt).getTime());
+    return clockColor === "w"
+      ? { whiteRemainingMs: Math.max(0, whiteRemainingMs - elapsed), blackRemainingMs }
+      : { whiteRemainingMs, blackRemainingMs: Math.max(0, blackRemainingMs - elapsed) };
+  }, [game?.clocks, isOngoing, now]);
+
+  // En ligne, quand une pendule atteint zéro, on demande l’état au serveur (qui arbitre).
+  const flagFallen = isOngoing && (clockSnapshot.whiteRemainingMs <= 0 || clockSnapshot.blackRemainingMs <= 0);
+  useEffect(() => {
+    if (!flagFallen || !game) {
+      return undefined;
+    }
+    const timeout = window.setTimeout(() => {
+      getGame(game.id)
+        .then((response) => receiveGame(response.game))
+        .catch(() => {});
+    }, 400);
+    return () => window.clearTimeout(timeout);
+  }, [flagFallen, game, receiveGame]);
+
+  // Coup de l’IA. Le drapeau "busy" est remis à zéro au démontage : avec React.StrictMode
+  // (double exécution des effets en dev), l’ancien code bloquait l’IA définitivement.
+  const isEngineTurn = game?.mode === GAME_MODES.AI && isOngoing && humanColor && activeColor !== humanColor;
+  const currentFen = game?.currentFen;
+  const currentGameId = game?.id;
+  useEffect(() => {
+    if (!isEngineTurn) {
       return undefined;
     }
 
-    const updateClocks = () => {
-      const whiteRemainingMs = game.clocks.whiteRemainingMs;
-      const blackRemainingMs = game.clocks.blackRemainingMs;
-
-      if (game.status !== "ongoing") {
-        setClockSnapshot({ whiteRemainingMs, blackRemainingMs });
-        return;
-      }
-
-      const now = Date.now();
-      const lastTick = new Date(game.clocks.lastTickAt).getTime();
-      const elapsed = Math.max(0, now - lastTick);
-
-      if (game.clocks.activeColor === "w") {
-        setClockSnapshot({
-          whiteRemainingMs: Math.max(0, whiteRemainingMs - elapsed),
-          blackRemainingMs
-        });
-      } else {
-        setClockSnapshot({
-          whiteRemainingMs,
-          blackRemainingMs: Math.max(0, blackRemainingMs - elapsed)
-        });
-      }
-    };
-
-    updateClocks();
-    const timer = window.setInterval(updateClocks, 250);
-    return () => window.clearInterval(timer);
-  }, [game]);
-
-  useEffect(() => {
-    if (!game || game.mode !== GAME_MODES.AI || game.status !== "ongoing") {
-      return;
-    }
-
-    const isEngineTurn =
-      (activeColor === "w" && !game.whitePlayer) || (activeColor === "b" && !game.blackPlayer);
-
-    if (!isEngineTurn || aiBusyRef.current) {
-      return;
-    }
-
-    aiBusyRef.current = true;
+    let cancelled = false;
+    setAiThinking(true);
     const timeout = window.setTimeout(async () => {
       try {
-        const response = await requestAiMove(game.id);
-        setGame(response.game);
+        const response = await requestAiMove(currentGameId);
+        if (!cancelled) {
+          receiveGame(response.game);
+        }
       } catch (moveError) {
-        setError(moveError.message);
+        if (!cancelled) {
+          setError(moveError.message);
+        }
       } finally {
-        aiBusyRef.current = false;
+        if (!cancelled) {
+          setAiThinking(false);
+        }
       }
-    }, 450);
+    }, 350);
 
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [isEngineTurn, currentFen, currentGameId, receiveGame]);
+
+  useEffect(() => {
+    if (!error) {
+      return undefined;
+    }
+    const timeout = window.setTimeout(() => setError(""), 5000);
     return () => window.clearTimeout(timeout);
-  }, [activeColor, game]);
+  }, [error]);
+
+  // Échap ferme le tiroir de chat et rend le focus au bouton qui l’a ouvert.
+  useEffect(() => {
+    if (!isChatOpen) {
+      return undefined;
+    }
+    const opener = chatOpenerRef.current;
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        setIsChatOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      opener?.focus();
+    };
+  }, [isChatOpen]);
+
+  useEffect(() => {
+    if (!isOngoing) {
+      setConfirmResign(false);
+    }
+  }, [isOngoing]);
 
   function clearSelection() {
     setSelectedSquare("");
     setLegalTargets([]);
   }
 
-  function canInteractWithSquare(square) {
-    if (!game) {
-      return false;
+  function colorAllowedToMove() {
+    if (!game || !isOngoing || submitting) {
+      return null;
     }
-
-    const piece = chess.get(square);
-
-    if (!piece) {
-      return false;
-    }
-
     if (game.mode === GAME_MODES.LOCAL) {
-      return piece.color === activeColor;
+      return activeColor;
     }
-
     if (game.mode === GAME_MODES.AI) {
-      const humanColor = game.whitePlayer ? "w" : "b";
-      return piece.color === humanColor && humanColor === activeColor;
+      return humanColor === activeColor ? activeColor : null;
     }
+    return myColor === activeColor ? activeColor : null;
+  }
 
-    const currentUserColor = playerColor === "white" ? "w" : "b";
-    return piece.color === currentUserColor && currentUserColor === activeColor;
+  function canInteractWithSquare(square) {
+    const piece = chess.get(square);
+    const allowed = colorAllowedToMove();
+    return Boolean(piece && allowed && piece.color === allowed);
   }
 
   function openMovesForSquare(square) {
@@ -242,7 +339,6 @@ function GameScreen() {
       clearSelection();
       return;
     }
-
     const moves = chess.moves({ square, verbose: true });
     setSelectedSquare(square);
     setLegalTargets(moves.map((move) => move.to));
@@ -250,31 +346,42 @@ function GameScreen() {
 
   function requiresPromotion(from, to) {
     const piece = chess.get(from);
-
     if (!piece || piece.type !== "p") {
       return false;
     }
-
     return (piece.color === "w" && to.endsWith("8")) || (piece.color === "b" && to.endsWith("1"));
+  }
+
+  function isLegalMove(from, to) {
+    return chess.moves({ square: from, verbose: true }).some((move) => move.to === to);
   }
 
   async function submitMove(move) {
     if (!game) {
       return;
     }
+    clearSelection();
 
-    try {
-      if (game.mode === GAME_MODES.ONLINE) {
-        const token = localStorage.getItem("archer_token");
-        const socket = getSocket(token);
-        socket.emit("game:move", { gameId: game.id, move });
-      } else {
-        const response = await playMove(game.id, move);
-        setGame(response.game);
+    if (game.mode === GAME_MODES.ONLINE) {
+      const socket = getSocket();
+      if (!socket?.connected) {
+        setError("Connexion perdue : reconnexion en cours, rejoue ton coup dans un instant.");
+        setBoardKey((key) => key + 1);
+        return;
       }
-      clearSelection();
+      socket.emit("game:move", { gameId: game.id, move });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await playMove(game.id, move);
+      receiveGame(response.game);
     } catch (moveError) {
       setError(moveError.message);
+      setBoardKey((key) => key + 1);
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -284,38 +391,34 @@ function GameScreen() {
         setPendingPromotion({ from: selectedSquare, to: square });
         return;
       }
-
       submitMove({ from: selectedSquare, to: square });
       return;
     }
-
     openMovesForSquare(square);
   }
 
   function handlePieceDrop(sourceSquare, targetSquare) {
-    if (!targetSquare) {
+    if (!targetSquare || !canInteractWithSquare(sourceSquare) || !isLegalMove(sourceSquare, targetSquare)) {
       return false;
     }
-
     if (requiresPromotion(sourceSquare, targetSquare)) {
       setPendingPromotion({ from: sourceSquare, to: targetSquare });
       return false;
     }
-
     submitMove({ from: sourceSquare, to: targetSquare });
     return true;
+  }
+
+  function isDraggablePiece({ piece }) {
+    const allowed = colorAllowedToMove();
+    return Boolean(allowed && piece?.[0] === allowed);
   }
 
   function handlePromotion(piece) {
     if (!pendingPromotion) {
       return;
     }
-
-    submitMove({
-      from: pendingPromotion.from,
-      to: pendingPromotion.to,
-      promotion: piece
-    });
+    submitMove({ ...pendingPromotion, promotion: piece });
     setPendingPromotion(null);
   }
 
@@ -325,62 +428,117 @@ function GameScreen() {
   }
 
   async function handleResign() {
-    if (!game || game.mode === GAME_MODES.LOCAL) {
+    if (!game || !isOngoing) {
+      return;
+    }
+    if (!confirmResign) {
+      setConfirmResign(true);
+      return;
+    }
+    setConfirmResign(false);
+
+    if (game.mode === GAME_MODES.ONLINE) {
+      getSocket()?.emit("game:resign", { gameId: game.id });
       return;
     }
 
     try {
-      if (game.mode === GAME_MODES.ONLINE) {
-        const token = localStorage.getItem("archer_token");
-        const socket = getSocket(token);
-        socket.emit("game:resign", { gameId: game.id });
-      } else {
-        const response = await resignGame(game.id);
-        setGame(response.game);
-      }
+      const response = await resignGame(game.id);
+      receiveGame(response.game);
     } catch (resignError) {
       setError(resignError.message);
     }
   }
 
   function handleSendChat(message) {
-    const token = localStorage.getItem("archer_token");
-    const socket = getSocket(token);
-    socket.emit("game:chat", {
-      gameId: game.id,
-      message
-    });
+    const socket = getSocket();
+    if (!socket?.connected) {
+      setError("Connexion perdue : message non envoyé.");
+      return;
+    }
+    socket.emit("game:chat", { gameId: game.id, message });
   }
 
   if (loading) {
-    return <section className="panel">Chargement de la partie…</section>;
+    return (
+      <section className="panel" aria-busy="true">
+        Chargement de la partie…
+      </section>
+    );
   }
 
   if (!game) {
-    return <section className="panel form-error">{error || "Partie introuvable."}</section>;
+    return (
+      <section className="panel">
+        <p className="form-error" role="alert">
+          {loadError || "Partie introuvable."}
+        </p>
+        <Link to="/play" className="button button--primary">
+          Nouvelle partie
+        </Link>
+      </section>
+    );
   }
 
   const lastPlayed = game.moves?.length ? game.moves[game.moves.length - 1] : null;
   const checkSquare = chess.inCheck() ? findKingSquare(chess, activeColor) : "";
-  const engineLabel = game.mode === GAME_MODES.AI ? `Stockfish · niveau ${game.aiLevel}` : "Joueur local";
+  const engineLabel = "Stockfish · niveau " + game.aiLevel;
+  const subtitleFor = (color) => {
+    if (game.mode === GAME_MODES.AI) {
+      return color === humanColor ? "Toi" : engineLabel;
+    }
+    return game.mode === GAME_MODES.ONLINE ? "En attente" : "Joueur local";
+  };
+  const presenceFor = (color) => (game.mode === GAME_MODES.ONLINE && isOngoing ? presence[color] : null);
+  const canResign = isOngoing && (game.mode !== GAME_MODES.ONLINE || Boolean(myColor));
+  const resignLabel =
+    game.mode === GAME_MODES.LOCAL
+      ? confirmResign
+        ? "Confirmer l’abandon des " + (activeColor === "w" ? "blancs" : "noirs")
+        : "Abandon (" + (activeColor === "w" ? "blancs" : "noirs") + ")"
+      : confirmResign
+        ? "Confirmer l’abandon"
+        : "Abandonner";
+
+  const topColor = boardOrientation === "white" ? "b" : "w";
+  const bottomColor = topColor === "w" ? "b" : "w";
+  const banner = (color) => (
+    <PlayerBanner
+      label={color === "w" ? "Blancs" : "Noirs"}
+      player={color === "w" ? game.whitePlayer : game.blackPlayer}
+      active={isOngoing && activeColor === color}
+      timeLeft={color === "w" ? clockSnapshot.whiteRemainingMs : clockSnapshot.blackRemainingMs}
+      fallbackSubtitle={subtitleFor(color)}
+      presence={presenceFor(color)}
+    />
+  );
+
+  let statusCopy = game.result?.winner ? formatTermination(game.result) : "La partie suit son cours.";
+  if (isOngoing && aiThinking) {
+    statusCopy = "L’IA réfléchit…";
+  } else if (isOngoing && game.mode === GAME_MODES.ONLINE && myColor) {
+    statusCopy = activeColor === myColor ? "À toi de jouer." : "Au tour de l’adversaire.";
+  }
 
   return (
-    <div className={`game-layout ${isCompactLayout ? "game-layout--compact" : ""}`}>
+    <div className={"game-layout " + (isCompactLayout ? "game-layout--compact" : "")}>
       <div className="game-main">
-        <PlayerBanner
-          label="Noirs"
-          player={game.blackPlayer}
-          active={activeColor === "b"}
-          timeLeft={clockSnapshot.blackRemainingMs}
-          fallbackSubtitle={engineLabel}
-        />
+        {connection !== "connected" && game.mode === GAME_MODES.ONLINE && (
+          <p className="connection-banner" role="status">
+            Connexion perdue — reconnexion en cours… La pendule continue côté serveur.
+          </p>
+        )}
+
+        {banner(topColor)}
 
         <BoardPanel
+          key={boardKey}
           position={game.currentFen}
           boardOrientation={boardOrientation}
           boardTheme={boardTheme}
           onPieceDrop={handlePieceDrop}
           onSquareClick={handleSquareClick}
+          isDraggablePiece={isDraggablePiece}
           selectedSquare={selectedSquare}
           legalTargets={legalTargets}
           lastMove={lastPlayed}
@@ -392,6 +550,7 @@ function GameScreen() {
             <button
               type="button"
               className="button button--secondary mobile-game-actions__button"
+              aria-expanded={isHistoryOpen}
               onClick={() => setIsHistoryOpen((current) => !current)}
             >
               {isHistoryOpen ? "Masquer les coups" : "Voir les coups"}
@@ -400,33 +559,33 @@ function GameScreen() {
             {game.mode === GAME_MODES.ONLINE && (
               <button
                 type="button"
+                ref={chatOpenerRef}
                 className="button button--secondary mobile-game-actions__button"
                 onClick={() => setIsChatOpen(true)}
               >
-                Ouvrir le chat
+                Chat{chatMessages.length ? " (" + chatMessages.length + ")" : ""}
               </button>
             )}
           </div>
         )}
 
-        <PlayerBanner
-          label="Blancs"
-          player={game.whitePlayer}
-          active={activeColor === "w"}
-          timeLeft={clockSnapshot.whiteRemainingMs}
-          fallbackSubtitle={engineLabel}
-        />
+        {banner(bottomColor)}
       </div>
 
       <aside className="game-sidebar">
         <section className="panel game-status-panel">
           <div className="panel__header">
             <p className="eyebrow">Partie</p>
-            <strong>{formatMode(game.mode)}</strong>
+            <strong>
+              {formatMode(game.mode)}
+              {game.isRated ? " · classée" : ""}
+            </strong>
           </div>
-          <h2 className="game-status-panel__title">{formatResult(game.result)}</h2>
-          <p className="muted game-status-panel__copy">
-            {game.result?.reason || "La partie suit son cours."}
+          <h2 className="game-status-panel__title" aria-live="polite">
+            {formatResult(game.result)}
+          </h2>
+          <p className="muted game-status-panel__copy" aria-live="polite">
+            {statusCopy}
           </p>
 
           <div className="game-status-grid">
@@ -450,12 +609,14 @@ function GameScreen() {
               <strong>{boardTheme.label}</strong>
             </div>
 
-            <div className="board-theme-options">
+            <div className="board-theme-options" role="radiogroup" aria-label="Style d’échiquier">
               {BOARD_THEMES.map((theme) => (
                 <button
                   key={theme.id}
                   type="button"
-                  className={`board-theme-option ${theme.id === boardThemeId ? "is-active" : ""}`}
+                  role="radio"
+                  aria-checked={theme.id === boardThemeId}
+                  className={"board-theme-option " + (theme.id === boardThemeId ? "is-active" : "")}
                   onClick={() => setBoardThemeId(theme.id)}
                 >
                   <span
@@ -473,20 +634,38 @@ function GameScreen() {
 
           <div className="inline-actions game-status-panel__actions">
             {game.status === "completed" ? (
-              <button type="button" className="button button--primary" onClick={() => navigate(`/result/${game.id}`)}>
-                Voir le résultat
-              </button>
-            ) : game.mode !== GAME_MODES.LOCAL ? (
-              <button type="button" className="button button--secondary" onClick={handleResign}>
-                Abandonner
-              </button>
+              <>
+                <button type="button" className="button button--primary" onClick={() => navigate("/result/" + game.id)}>
+                  Voir le résultat
+                </button>
+                <button type="button" className="button button--secondary" onClick={() => navigate("/play")}>
+                  Nouvelle partie
+                </button>
+              </>
             ) : (
-              <button type="button" className="button button--secondary" onClick={() => navigate("/play")}>
-                Nouvelle partie
-              </button>
+              <>
+                {canResign && (
+                  <button
+                    type="button"
+                    className={"button " + (confirmResign ? "button--danger" : "button--secondary")}
+                    onClick={handleResign}
+                  >
+                    {resignLabel}
+                  </button>
+                )}
+                {confirmResign && (
+                  <button type="button" className="button button--ghost" onClick={() => setConfirmResign(false)}>
+                    Annuler
+                  </button>
+                )}
+              </>
             )}
           </div>
-          {error && <p className="form-error">{error}</p>}
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
         </section>
 
         <MoveHistory
@@ -497,13 +676,19 @@ function GameScreen() {
         />
 
         {!isCompactLayout && game.mode === GAME_MODES.ONLINE && (
-          <ChatPanel messages={chatMessages} disabled={!user} onSend={handleSendChat} />
+          <ChatPanel messages={chatMessages} disabled={!isParticipant} onSend={handleSendChat} />
         )}
       </aside>
 
       {isCompactLayout && game.mode === GAME_MODES.ONLINE && isChatOpen && (
         <div className="chat-drawer-backdrop" onClick={() => setIsChatOpen(false)}>
-          <div className="chat-drawer" onClick={(event) => event.stopPropagation()}>
+          <div
+            className="chat-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Chat de la partie"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="chat-drawer__header">
               <div>
                 <p className="eyebrow">Chat</p>
@@ -514,7 +699,13 @@ function GameScreen() {
               </button>
             </div>
 
-            <ChatPanel messages={chatMessages} disabled={!user} onSend={handleSendChat} title="Direct" />
+            <ChatPanel
+              messages={chatMessages}
+              disabled={!isParticipant}
+              onSend={handleSendChat}
+              title="Direct"
+              autoFocus
+            />
           </div>
         </div>
       )}

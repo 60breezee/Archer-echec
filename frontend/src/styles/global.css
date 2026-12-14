@@ -177,7 +177,7 @@ label > span { font-size: 0.875rem; font-weight: 600; color: var(--paper-2); }
 /* ---------- Partie ---------- */
 .app-shell--game .page-shell { padding-top: 1.5rem; }
 .game-layout { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: clamp(1.5rem, 3vw, 3rem); align-items: start; }
-.game-main { display: grid; gap: 0.8rem; width: min(100%, max(26rem, calc(100dvh - 12.5rem))); margin-inline: auto; min-width: 0; }
+.game-main { display: grid; gap: 0.8rem; width: min(100%, max(26rem, calc(100dvh - 18.5rem))); margin-inline: auto; min-width: 0; }
 .game-sidebar { display: grid; gap: 1.25rem; min-width: 0; align-content: start; }
 
 .player-banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.55rem 0.7rem 0.55rem 0.8rem; border-radius: 14px; border: 1px solid var(--edge); background: rgba(24, 12, 5, 0.55); box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 225, 170, 0.1); transition: background-color 0.2s; }
@@ -321,4 +321,40 @@ label > span { font-size: 0.875rem; font-weight: 600; color: var(--paper-2); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---------- Audit : états temps réel, confirmations, accessibilité ---------- */
+.button--danger { background: var(--lacquer); color: var(--paper); border-color: rgba(0, 0, 0, 0.5); }
+.button--danger:hover:not(:disabled) { filter: brightness(1.08); }
+.connection-banner {
+  margin: 0; padding: 0.6rem 0.9rem; border-radius: 10px; font-size: 0.88rem; font-weight: 600;
+  color: var(--walnut-2); background: var(--honey); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+}
+.presence-off { color: var(--danger); font-weight: 600; }
+.form-success { color: #b9e4a8; font-weight: 600; font-size: 0.9rem; }
+.searching-copy { margin: 0; font-weight: 600; color: var(--honey); }
+.time-presets { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0 0.25rem; }
+.time-preset {
+  min-height: 2.75rem; padding: 0 1rem; border-radius: 999px; cursor: pointer;
+  font: 600 0.92rem var(--font-ui); font-variant-numeric: tabular-nums;
+  color: var(--paper-2); background: rgba(12, 6, 2, 0.32); border: 1px solid rgba(0, 0, 0, 0.5);
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+}
+.time-preset.is-active { color: var(--walnut-2); background: var(--honey); }
+.time-preset:disabled { opacity: 0.55; cursor: default; }
+.color-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.color-choice legend { padding: 0; margin-bottom: 0.45rem; font-size: 0.85rem; color: var(--paper-2); }
+.color-choice label {
+  display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1rem; border-radius: 999px; cursor: pointer;
+  background: rgba(12, 6, 2, 0.32); border: 1px solid rgba(0, 0, 0, 0.5); color: var(--paper-2); font-weight: 600;
+}
+.color-choice label.is-active { background: var(--honey); color: var(--walnut-2); }
+.color-choice input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.color-choice label:has(input:focus-visible) { outline: 3px solid var(--honey); outline-offset: 3px; }
+.clock-pill { font-variant-numeric: tabular-nums; }
+@media (hover: none) {
+  .time-preset, .color-choice label, .button { -webkit-tap-highlight-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

@@ -68,7 +68,11 @@ Configurer ensuite `backend/.env`:
 - `MONGODB_URI`: URL MongoDB
 - `JWT_SECRET`: secret JWT fort
 - `CLIENT_URLS`: liste d'origines frontend separees par des virgules
-- `STOCKFISH_PATH`: chemin vers le binaire Stockfish
+- `STOCKFISH_PATH` (facultatif) : binaire Stockfish natif. Sans lui, le Stockfish WebAssembly du paquet npm est utilisé.
+- `STOCKFISH_MAX_CONCURRENCY` (facultatif, défaut 2) : nombre de moteurs lancés en parallèle.
+- `JWT_EXPIRES_IN` (facultatif, défaut `7d`).
+
+Au démarrage, le serveur refuse de se lancer si `MONGODB_URI` ou `JWT_SECRET` manque (et, en production, si `JWT_SECRET` fait moins de 32 caractères).
 
 Exemple Windows:
 
@@ -124,6 +128,28 @@ Evenements principaux:
 - `game:state`
 - `game:resign`
 - `game:chat`
+- `game:presence` (adversaire en ligne / hors ligne)
+- `game:error`, `matchmaking:error`, `matchmaking:queued`, `matchmaking:left`, `game:leave`
+
+Toutes les règles sont arbitrées côté serveur : légalité des coups (chess.js, partie rejouée depuis le début pour la triple répétition), tour de jeu, pendules (minuteur serveur : le drapeau tombe même si le joueur quitte), abandon, nulles automatiques (pat, matériel insuffisant, triple répétition, 50 coups, temps écoulé sans matériel de mat) et ELO (K = 40 pour les 30 premières parties, puis 20).
+
+## Qualité, sécurité et tests
+
+```bash
+# Backend : lint + tests unitaires, API et Socket.io (MongoDB en mémoire, aucune base réelle)
+cd backend && npm run lint && npm test
+
+# Backend jetable pour les tests manuels / E2E (MongoDB en mémoire, port 5055)
+cd backend && npm run dev:memory
+
+# Frontend : lint + build
+cd frontend && npm run lint && npm run build
+
+# Bout en bout Playwright (lance backend en mémoire + frontend buildé)
+cd frontend && PW_CHROME_PATH=/chemin/vers/chrome npm run test:e2e
+```
+
+Protections en place : helmet, CORS strict (origine refusée = 403), limite de débit sur connexion/inscription et sur l’API, corps JSON limité à 20 ko, validation de toutes les entrées (REST et Socket.io), anti-spam par socket, verrou par partie contre les coups simultanés, erreurs normalisées sans fuite d’informations internes.
 
 ## Notes importantes
 
