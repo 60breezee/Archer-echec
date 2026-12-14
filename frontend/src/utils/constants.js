@@ -23,73 +23,114 @@ export const MODE_CARDS = [
     id: GAME_MODES.LOCAL,
     title: "Local",
     subtitle: "Deux joueurs sur le même appareil",
-    accent: "var(--accent-amber)"
+    accent: "#E8B65A",
+    pieces: ["wP", "bP"]
   },
   {
     id: GAME_MODES.AI,
     title: "Contre l'IA",
     subtitle: "Stockfish avec difficulté réglable",
-    accent: "var(--accent-blue)"
+    accent: "#E8B65A",
+    pieces: ["bN"]
   },
   {
     id: GAME_MODES.ONLINE,
     title: "En ligne",
     subtitle: "Matchmaking, temps réel, ELO et chat",
-    accent: "var(--accent-green)"
+    accent: "#E8B65A",
+    pieces: ["wR", "bR"]
   }
 ];
+
+// Veinage du bois : SVG généré (aucune image externe), étiré dans le sens horizontal.
+function woodGrain([r, g, b], seed) {
+  const svg =
+    "<svg xmlns='http://www.w3.org/2000/svg' width='1024' height='1024'><filter id='g' x='0' y='0' width='100%' height='100%'>" +
+    "<feTurbulence type='fractalNoise' baseFrequency='0.005 0.11' numOctaves='3' seed='" + seed + "'/>" +
+    "<feColorMatrix values='0 0 0 0 " + r + " 0 0 0 0 " + g + " 0 0 0 0 " + b + " 1.0 0 0 0 -0.34'/></filter>" +
+    "<rect width='100%' height='100%' filter='url(#g)'/></svg>";
+  return "url(\"data:image/svg+xml," + encodeURIComponent(svg) + "\")";
+}
 
 export const BOARD_THEMES = [
   {
     id: "classic",
-    label: "Classique",
-    lightSquare: "#f0d8b3",
-    darkSquare: "#5b7946",
-    boardShadow: "0 28px 80px rgba(0, 0, 0, 0.45)",
-    frameBackground: "linear-gradient(180deg, rgba(255,255,255,0.06), rgba(9,12,16,0.18))",
-    frameBorder: "rgba(255, 255, 255, 0.08)",
-    panelGlow: "rgba(127, 166, 80, 0.18)",
-    targetMarker: "radial-gradient(circle, rgba(255,255,255,.15) 18%, rgba(0,0,0,0) 22%)",
-    selectedTarget: "radial-gradient(circle, rgba(118,150,86,.45) 0%, rgba(118,150,86,.85) 100%)",
-    selectedOutline: "rgba(129, 182, 76, 0.8)"
+    label: "Buis et noyer",
+    lightSquare: "#EBCB93",
+    darkSquare: "#8F5C37",
+    boardShadow: "0 0 0 3px rgba(26, 14, 7, 0.9), 0 0 18px rgba(0, 0, 0, 0.45)",
+    frameBackground: "transparent",
+    frameBorder: "transparent",
+    panelGlow: "transparent",
+    grain: woodGrain([0.28, 0.14, 0.05], 7),
+    lastMove: "rgba(244, 196, 88, 0.5)",
+    selected: "rgba(244, 196, 88, 0.62)",
+    selectedOutline: "#F4C458",
+    targetMarker: "radial-gradient(circle, rgba(34, 18, 8, 0.55) 0 15%, transparent 17%)",
+    captureMarker: "radial-gradient(circle, transparent 0 62%, rgba(34, 18, 8, 0.6) 64% 80%, transparent 82%)",
+    check: "radial-gradient(circle, rgba(201, 71, 43, 1) 0%, rgba(201, 71, 43, 0.6) 46%, rgba(201, 71, 43, 0) 74%)",
+    radius: "3px",
+    animation: 260,
+    notation: { fontFamily: "'Figtree Variable', sans-serif", fontSize: "11px", fontWeight: 700 }
   },
   {
-    id: "sand",
-    label: "Sable",
-    lightSquare: "#ead7b5",
-    darkSquare: "#a17853",
-    boardShadow: "0 28px 80px rgba(68, 36, 14, 0.38)",
-    frameBackground: "linear-gradient(180deg, rgba(255,214,153,0.08), rgba(31,19,12,0.26))",
-    frameBorder: "rgba(240, 185, 94, 0.22)",
-    panelGlow: "rgba(255, 185, 94, 0.16)",
-    targetMarker: "radial-gradient(circle, rgba(255,240,214,.28) 18%, rgba(0,0,0,0) 22%)",
-    selectedTarget: "radial-gradient(circle, rgba(255,185,94,.45) 0%, rgba(161,120,83,.85) 100%)",
-    selectedOutline: "rgba(255, 185, 94, 0.82)"
+    id: "maple",
+    label: "Érable et ébène",
+    lightSquare: "#EEDDB5",
+    darkSquare: "#4B3427",
+    boardShadow: "0 0 0 3px rgba(26, 14, 7, 0.9), 0 0 18px rgba(0, 0, 0, 0.45)",
+    frameBackground: "transparent",
+    frameBorder: "transparent",
+    panelGlow: "transparent",
+    grain: woodGrain([0.22, 0.12, 0.05], 11),
+    lastMove: "rgba(244, 196, 88, 0.5)",
+    selected: "rgba(244, 196, 88, 0.62)",
+    selectedOutline: "#F4C458",
+    targetMarker: "radial-gradient(circle, rgba(34, 18, 8, 0.55) 0 15%, transparent 17%)",
+    captureMarker: "radial-gradient(circle, transparent 0 62%, rgba(34, 18, 8, 0.6) 64% 80%, transparent 82%)",
+    check: "radial-gradient(circle, rgba(201, 71, 43, 1) 0%, rgba(201, 71, 43, 0.6) 46%, rgba(201, 71, 43, 0) 74%)",
+    radius: "3px",
+    animation: 260,
+    notation: { fontFamily: "'Figtree Variable', sans-serif", fontSize: "11px", fontWeight: 700 }
   },
   {
-    id: "slate",
-    label: "Ardoise",
-    lightSquare: "#c9d0d7",
-    darkSquare: "#4f6478",
-    boardShadow: "0 28px 80px rgba(20, 36, 49, 0.42)",
-    frameBackground: "linear-gradient(180deg, rgba(91,168,255,0.1), rgba(10,17,26,0.3))",
-    frameBorder: "rgba(91, 168, 255, 0.22)",
-    panelGlow: "rgba(91, 168, 255, 0.16)",
-    targetMarker: "radial-gradient(circle, rgba(255,255,255,.18) 18%, rgba(0,0,0,0) 22%)",
-    selectedTarget: "radial-gradient(circle, rgba(91,168,255,.42) 0%, rgba(79,100,120,.86) 100%)",
-    selectedOutline: "rgba(91, 168, 255, 0.82)"
+    id: "oak",
+    label: "Chêne",
+    lightSquare: "#DDBC8C",
+    darkSquare: "#A57C4F",
+    boardShadow: "0 0 0 3px rgba(26, 14, 7, 0.9), 0 0 18px rgba(0, 0, 0, 0.45)",
+    frameBackground: "transparent",
+    frameBorder: "transparent",
+    panelGlow: "transparent",
+    grain: woodGrain([0.30, 0.17, 0.07], 3),
+    lastMove: "rgba(244, 196, 88, 0.5)",
+    selected: "rgba(244, 196, 88, 0.62)",
+    selectedOutline: "#F4C458",
+    targetMarker: "radial-gradient(circle, rgba(34, 18, 8, 0.55) 0 15%, transparent 17%)",
+    captureMarker: "radial-gradient(circle, transparent 0 62%, rgba(34, 18, 8, 0.6) 64% 80%, transparent 82%)",
+    check: "radial-gradient(circle, rgba(201, 71, 43, 1) 0%, rgba(201, 71, 43, 0.6) 46%, rgba(201, 71, 43, 0) 74%)",
+    radius: "3px",
+    animation: 260,
+    notation: { fontFamily: "'Figtree Variable', sans-serif", fontSize: "11px", fontWeight: 700 }
   },
   {
-    id: "midnight",
-    label: "Minuit",
-    lightSquare: "#a3adb9",
-    darkSquare: "#1c2733",
-    boardShadow: "0 28px 80px rgba(0, 0, 0, 0.55)",
-    frameBackground: "linear-gradient(180deg, rgba(255,255,255,0.05), rgba(5,8,12,0.38))",
-    frameBorder: "rgba(255, 255, 255, 0.12)",
-    panelGlow: "rgba(255, 255, 255, 0.08)",
-    targetMarker: "radial-gradient(circle, rgba(255,255,255,.22) 18%, rgba(0,0,0,0) 22%)",
-    selectedTarget: "radial-gradient(circle, rgba(163,173,185,.42) 0%, rgba(28,39,51,.9) 100%)",
-    selectedOutline: "rgba(220, 228, 235, 0.8)"
+    id: "felt",
+    label: "Feutre",
+    lightSquare: "#D6DCBE",
+    darkSquare: "#557A5F",
+    boardShadow: "0 0 0 3px rgba(26, 14, 7, 0.9), 0 0 18px rgba(0, 0, 0, 0.45)",
+    frameBackground: "transparent",
+    frameBorder: "transparent",
+    panelGlow: "transparent",
+    grain: woodGrain([0.12, 0.18, 0.09], 19),
+    lastMove: "rgba(244, 196, 88, 0.5)",
+    selected: "rgba(244, 196, 88, 0.62)",
+    selectedOutline: "#F4C458",
+    targetMarker: "radial-gradient(circle, rgba(34, 18, 8, 0.55) 0 15%, transparent 17%)",
+    captureMarker: "radial-gradient(circle, transparent 0 62%, rgba(34, 18, 8, 0.6) 64% 80%, transparent 82%)",
+    check: "radial-gradient(circle, rgba(201, 71, 43, 1) 0%, rgba(201, 71, 43, 0.6) 46%, rgba(201, 71, 43, 0) 74%)",
+    radius: "3px",
+    animation: 260,
+    notation: { fontFamily: "'Figtree Variable', sans-serif", fontSize: "11px", fontWeight: 700 }
   }
 ];

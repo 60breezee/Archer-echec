@@ -73,7 +73,12 @@ function ModesScreen() {
     <div className="play-layout">
       <section className="modes-list">
         {MODE_CARDS.map((card) => (
-          <ModeCard key={card.id} {...card} onClick={() => setSelectedMode(card.id)} />
+          <ModeCard
+            key={card.id}
+            {...card}
+            active={card.id === selectedMode}
+            onClick={() => setSelectedMode(card.id)}
+          />
         ))}
       </section>
 
@@ -84,7 +89,7 @@ function ModesScreen() {
 
         <div className="settings-grid">
           <label>
-            <span>Temps initial</span>
+            <span>Temps initial (minutes)</span>
             <input
               type="number"
               min="1"
@@ -95,7 +100,7 @@ function ModesScreen() {
           </label>
 
           <label>
-            <span>Incrément</span>
+            <span>Incrément (secondes)</span>
             <input
               type="number"
               min="0"
@@ -128,7 +133,7 @@ function ModesScreen() {
           onClick={() => startOfflineGame(selectedMode)}
           disabled={searching}
         >
-          {searching ? "Recherche d’adversaire..." : `Jouer en mode ${selectedCard?.title}`}
+          {searching ? "Recherche d’adversaire…" : "Lancer la partie"}
         </button>
       </section>
     </div>

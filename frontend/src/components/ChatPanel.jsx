@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-function ChatPanel({ messages, disabled, onSend, title = "Temps reel" }) {
+function ChatPanel({ messages, disabled, onSend, title = "Temps réel" }) {
   const [message, setMessage] = useState("");
 
   function handleSubmit(event) {
@@ -30,7 +30,7 @@ function ChatPanel({ messages, disabled, onSend, title = "Temps reel" }) {
             </article>
           ))
         ) : (
-          <p className="muted">Le chat sera visible des qu'un message sera envoye.</p>
+          <p className="muted">Le chat s’affichera dès le premier message.</p>
         )}
       </div>
 
@@ -38,8 +38,10 @@ function ChatPanel({ messages, disabled, onSend, title = "Temps reel" }) {
         <input
           type="text"
           value={message}
+          aria-label="Message"
+          autoComplete="off"
           onChange={(event) => setMessage(event.target.value)}
-          placeholder="Ecrire un message"
+          placeholder="Écrire un message"
           disabled={disabled}
         />
         <button type="submit" className="button button--primary" disabled={disabled}>

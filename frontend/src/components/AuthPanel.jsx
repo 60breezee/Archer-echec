@@ -71,6 +71,7 @@ function AuthPanel() {
             <span>Nom d’utilisateur</span>
             <input
               type="text"
+              autoComplete="username"
               value={form.username}
               onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))}
               placeholder="ArcherMaster"
@@ -83,6 +84,7 @@ function AuthPanel() {
           <span>Email</span>
           <input
             type="email"
+            autoComplete="email"
             value={form.email}
             onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))}
             placeholder="player@archer.gg"
@@ -94,6 +96,8 @@ function AuthPanel() {
           <span>Mot de passe</span>
           <input
             type="password"
+            autoComplete={mode === "register" ? "new-password" : "current-password"}
+            minLength={mode === "register" ? 8 : undefined}
             value={form.password}
             onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))}
             placeholder="Minimum 8 caractères"
@@ -101,10 +105,14 @@ function AuthPanel() {
           />
         </label>
 
-        {error && <p className="form-error">{error}</p>}
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
 
         <button type="submit" className="button button--primary" disabled={submitting}>
-          {submitting ? "Chargement..." : mode === "register" ? "Créer mon compte" : "Se connecter"}
+          {submitting ? "Chargement…" : mode === "register" ? "Créer mon compte" : "Se connecter"}
         </button>
       </form>
     </section>

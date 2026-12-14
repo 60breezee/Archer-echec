@@ -12,6 +12,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource/young-serif": "^5.3.1",
     "chess.js": "^1.4.0",
     "framer-motion": "^11.13.1",
     "react": "^18.3.1",

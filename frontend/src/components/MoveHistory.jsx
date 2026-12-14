@@ -34,7 +34,7 @@ function MoveHistory({ moves, collapsible = false, isOpen = true, onToggle }) {
               </div>
             ))
           ) : (
-            <p className="muted">Aucun coup joue pour le moment.</p>
+            <p className="muted">Aucun coup joué pour le moment.</p>
           )}
         </div>
       )}

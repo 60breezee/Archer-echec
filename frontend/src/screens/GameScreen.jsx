@@ -11,6 +11,7 @@ import { getGame, playMove, requestAiMove, resignGame } from "../services/game.s
 import { getSocket } from "../services/socket.service";
 import { BOARD_THEMES, GAME_MODES } from "../utils/constants";
 import { formatMode, formatResult } from "../utils/format";
+import { findKingSquare } from "../utils/board";
 
 function GameScreen() {
   const { gameId } = useParams();
@@ -352,12 +353,16 @@ function GameScreen() {
   }
 
   if (loading) {
-    return <section className="panel">Chargement de la partie...</section>;
+    return <section className="panel">Chargement de la partie…</section>;
   }
 
   if (!game) {
     return <section className="panel form-error">{error || "Partie introuvable."}</section>;
   }
+
+  const lastPlayed = game.moves?.length ? game.moves[game.moves.length - 1] : null;
+  const checkSquare = chess.inCheck() ? findKingSquare(chess, activeColor) : "";
+  const engineLabel = game.mode === GAME_MODES.AI ? `Stockfish · niveau ${game.aiLevel}` : "Joueur local";
 
   return (
     <div className={`game-layout ${isCompactLayout ? "game-layout--compact" : ""}`}>
@@ -367,6 +372,7 @@ function GameScreen() {
           player={game.blackPlayer}
           active={activeColor === "b"}
           timeLeft={clockSnapshot.blackRemainingMs}
+          fallbackSubtitle={engineLabel}
         />
 
         <BoardPanel
@@ -377,6 +383,8 @@ function GameScreen() {
           onSquareClick={handleSquareClick}
           selectedSquare={selectedSquare}
           legalTargets={legalTargets}
+          lastMove={lastPlayed}
+          checkSquare={checkSquare}
         />
 
         {isCompactLayout && (
@@ -406,6 +414,7 @@ function GameScreen() {
           player={game.whitePlayer}
           active={activeColor === "w"}
           timeLeft={clockSnapshot.whiteRemainingMs}
+          fallbackSubtitle={engineLabel}
         />
       </div>
 
@@ -437,7 +446,7 @@ function GameScreen() {
 
           <div className="board-theme-picker">
             <div className="board-theme-picker__header">
-              <span>Style d'echiquier</span>
+              <span>Style d’échiquier</span>
               <strong>{boardTheme.label}</strong>
             </div>
 
@@ -465,7 +474,7 @@ function GameScreen() {
           <div className="inline-actions game-status-panel__actions">
             {game.status === "completed" ? (
               <button type="button" className="button button--primary" onClick={() => navigate(`/result/${game.id}`)}>
-                Voir le resultat
+                Voir le résultat
               </button>
             ) : game.mode !== GAME_MODES.LOCAL ? (
               <button type="button" className="button button--secondary" onClick={handleResign}>
@@ -510,7 +519,12 @@ function GameScreen() {
         </div>
       )}
 
-      <PromotionPicker open={Boolean(pendingPromotion)} onSelect={handlePromotion} onClose={handlePromotionClose} />
+      <PromotionPicker
+        open={Boolean(pendingPromotion)}
+        color={activeColor}
+        onSelect={handlePromotion}
+        onClose={handlePromotionClose}
+      />
     </div>
   );
 }
