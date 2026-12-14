@@ -1,0 +1,18 @@
+# Backend only. The React app is deployed separately on Vercel (root: frontend).
+# Secret values are entered in the Render Dashboard at Blueprint creation (sync: false).
+services:
+  - type: web
+    name: archer-echec-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CLIENT_URLS
+        sync: false

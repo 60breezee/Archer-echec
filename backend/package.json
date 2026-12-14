@@ -2,6 +2,9 @@
   "name": "archer-chess-backend",
   "version": "1.0.0",
   "description": "Backend Node.js/Express for a production-ready online chess platform.",
+  "engines": {
+    "node": ">=20.0.0 <25.0.0"
+  },
   "main": "server.js",
   "scripts": {
     "dev": "nodemon server.js",
