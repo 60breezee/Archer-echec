@@ -15,7 +15,8 @@ router.get("/mine", protect, myGames);
 router.post("/", optionalProtect, createGameSession);
 router.get("/:gameId", getGame);
 router.post("/:gameId/move", optionalProtect, movePiece);
-router.post("/:gameId/ai-move", optionalProtect, requestAiMove);
-router.post("/:gameId/resign", protect, resign);
+router.post("/:gameId/ai-move", protect, requestAiMove);
+// Authentification facultative : l’abandon en partie locale anonyme doit fonctionner.
+router.post("/:gameId/resign", optionalProtect, resign);
 
 module.exports = router;

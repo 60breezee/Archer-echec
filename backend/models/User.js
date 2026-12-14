@@ -1,6 +1,8 @@
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 
+const BCRYPT_ROUNDS = process.env.NODE_ENV === "test" ? 4 : 12;
+
 const userSchema = new mongoose.Schema(
   {
     username: {
@@ -16,7 +18,8 @@ const userSchema = new mongoose.Schema(
       required: true,
       unique: true,
       trim: true,
-      lowercase: true
+      lowercase: true,
+      maxlength: 254
     },
     password: {
       type: String,
@@ -26,11 +29,13 @@ const userSchema = new mongoose.Schema(
     },
     avatar: {
       type: String,
-      default: ""
+      default: "",
+      maxlength: 500
     },
     country: {
       type: String,
-      default: ""
+      default: "",
+      maxlength: 56
     },
     bio: {
       type: String,
@@ -63,13 +68,15 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-userSchema.pre("save", async function handlePasswordHash(next) {
+userSchema.index({ rating: -1 });
+
+// Mongoose 9 : middleware async sans next().
+userSchema.pre("save", async function handlePasswordHash() {
   if (!this.isModified("password")) {
-    return next();
+    return;
   }
 
-  this.password = await bcrypt.hash(this.password, 12);
-  next();
+  this.password = await bcrypt.hash(this.password, BCRYPT_ROUNDS);
 });
 
 userSchema.methods.comparePassword = function comparePassword(candidatePassword) {

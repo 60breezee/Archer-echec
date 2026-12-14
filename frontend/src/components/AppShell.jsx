@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "../hooks/useAuth";
+import { PIECE_URLS } from "../utils/pieces";
 
 function AppShell({ children }) {
   const { user, signOut } = useAuth();
@@ -44,9 +45,9 @@ function AppShell({ children }) {
 
   function renderNavigation(extraClassName = "") {
     return (
-      <nav className={`topbar__nav ${extraClassName}`.trim()}>
+      <nav className={"topbar__nav " + extraClassName} aria-label="Navigation principale">
         {navigationLinks.map((link) => (
-          <NavLink key={link.to} to={link.to} onClick={handleNavClick}>
+          <NavLink key={link.to} to={link.to} end={link.to === "/"} onClick={handleNavClick}>
             {link.label}
           </NavLink>
         ))}
@@ -56,18 +57,19 @@ function AppShell({ children }) {
 
   function renderActions(extraClassName = "") {
     return (
-      <div className={`topbar__actions ${extraClassName}`.trim()}>
+      <div className={"topbar__actions " + extraClassName}>
         {user ? (
           <>
             <div className="user-chip">
-              <span className="user-chip__avatar">{user.username.slice(0, 1).toUpperCase()}</span>
+              <span className="user-chip__avatar" aria-hidden="true">
+                {user.username.slice(0, 1).toUpperCase()}
+              </span>
               <div>
                 <strong>{user.username}</strong>
-                <small>{user.rating} ELO</small>
               </div>
             </div>
             <button type="button" className="button button--ghost" onClick={handleSignOut}>
-              Deconnexion
+              Déconnexion
             </button>
           </>
         ) : (
@@ -80,26 +82,26 @@ function AppShell({ children }) {
   }
 
   return (
-    <div className={`app-shell ${isGameRoute ? "app-shell--game" : ""}`}>
-      <header className={`topbar ${isGameRoute ? "topbar--game" : ""}`}>
+    <div className={"app-shell " + (isGameRoute ? "app-shell--game" : "")}>
+      <header className={"topbar " + (isGameRoute ? "topbar--game" : "")}>
         <div className="topbar__row">
-          <NavLink to="/" className="brand-mark">
-            <span className="brand-mark__glyph">A</span>
-            <span>
+          <NavLink to="/" className="brand-mark" aria-label="The Archer Echec, accueil">
+            <span className="brand-mark__glyph" aria-hidden="true">
+              <img src={PIECE_URLS.bN} alt="" draggable={false} />
+            </span>
+            <span className="brand-mark__text">
               <strong>The Archer Echec</strong>
-              <small>Plateforme d'echecs</small>
             </span>
           </NavLink>
 
           <button
             type="button"
-            className={`topbar__menu-button ${isMenuOpen ? "is-active" : ""}`}
+            className={"topbar__menu-button " + (isMenuOpen ? "is-active" : "")}
             onClick={() => setIsMenuOpen((current) => !current)}
             aria-label={isMenuOpen ? "Fermer le menu" : "Ouvrir le menu"}
             aria-expanded={isMenuOpen}
             aria-controls="topbar-mobile-menu"
           >
-            <span />
             <span />
             <span />
           </button>
@@ -118,7 +120,7 @@ function AppShell({ children }) {
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             >
               {renderNavigation("topbar__nav--mobile")}
               {renderActions("topbar__actions--mobile")}
@@ -127,14 +129,9 @@ function AppShell({ children }) {
         </AnimatePresence>
       </header>
 
-      <motion.main
-        className="page-shell"
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35 }}
-      >
+      <main className="page-shell" key={location.pathname}>
         {children}
-      </motion.main>
+      </main>
     </div>
   );
 }

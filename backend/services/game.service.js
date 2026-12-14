@@ -1,19 +1,63 @@
+const { EventEmitter } = require("events");
 const { Chess } = require("chess.js");
 const Game = require("../models/Game");
 const User = require("../models/User");
 const AppError = require("../utils/AppError");
-const { GAME_MODES, GAME_STATUS, GAME_TERMINATION } = require("../utils/constants");
+const logger = require("../utils/logger");
+const {
+  CHAT_LIMITS,
+  GAME_MODES,
+  GAME_STATUS,
+  GAME_TERMINATION
+} = require("../utils/constants");
+const {
+  normalizeAiLevel,
+  normalizeTimeControl,
+  validateChatMessage,
+  validateMovePayload
+} = require("../utils/validation");
 const { calculateElo } = require("./elo.service");
 const { getBestMove } = require("./stockfish.service");
 
-function parseTimeControl(timeControl = {}) {
-  const initialMinutes = Number(timeControl.initialMinutes ?? 5);
-  const incrementSeconds = Number(timeControl.incrementSeconds ?? 0);
+const PLAYER_FIELDS = "username rating avatar";
 
-  return {
-    initialMs: Math.max(1, initialMinutes) * 60 * 1000,
-    incrementMs: Math.max(0, incrementSeconds) * 1000
-  };
+// Diffuse les fins de partie déclenchées côté serveur (chute du drapeau).
+const gameEvents = new EventEmitter();
+
+/* ------------------------------------------------------------------ */
+/* Verrou par partie : sérialise les écritures (coups, abandon, temps) */
+/* pour éviter les courses entre deux requêtes simultanées.            */
+/* ------------------------------------------------------------------ */
+const locks = new Map();
+
+async function withGameLock(gameId, task) {
+  const key = String(gameId);
+  const previous = locks.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => current);
+  locks.set(key, chained);
+
+  await previous;
+
+  try {
+    return await task();
+  } finally {
+    release();
+    if (locks.get(key) === chained) {
+      locks.delete(key);
+    }
+  }
+}
+
+function idOf(value) {
+  if (!value) {
+    return null;
+  }
+
+  return String(value._id || value);
 }
 
 function buildPublicGame(game) {
@@ -31,6 +75,7 @@ function buildPublicGame(game) {
     moves: game.moves,
     result: game.result,
     clocks: game.clocks,
+    serverNow: new Date(),
     chat: game.chat,
     createdAt: game.createdAt,
     updatedAt: game.updatedAt
@@ -42,15 +87,58 @@ function getColorFromUser(game, userId) {
     return null;
   }
 
-  if (game.whitePlayer && String(game.whitePlayer._id || game.whitePlayer) === String(userId)) {
+  if (idOf(game.whitePlayer) === String(userId)) {
     return "w";
   }
 
-  if (game.blackPlayer && String(game.blackPlayer._id || game.blackPlayer) === String(userId)) {
+  if (idOf(game.blackPlayer) === String(userId)) {
     return "b";
   }
 
   return null;
+}
+
+function isParticipant(game, userId) {
+  return Boolean(getColorFromUser(game, userId));
+}
+
+// Rejoue la partie depuis le début : indispensable pour que chess.js
+// connaisse l’historique (triple répétition) et pas seulement la FEN.
+function rebuildChess(game) {
+  const chess = new Chess();
+
+  for (const move of game.moves || []) {
+    try {
+      chess.move(move.lan ? { from: move.lan.slice(0, 2), to: move.lan.slice(2, 4), promotion: move.lan[4] } : move.san);
+    } catch (error) {
+      logger.warn("history_replay_failed", { gameId: String(game._id) });
+      return new Chess(game.currentFen);
+    }
+  }
+
+  if (chess.fen() !== game.currentFen) {
+    return new Chess(game.currentFen);
+  }
+
+  return chess;
+}
+
+// Peut-on encore mater avec ce matériel ? (règle FIDE 6.9 sur le temps)
+function hasMatingMaterial(chess, color) {
+  const pieces = chess
+    .board()
+    .flat()
+    .filter((square) => square && square.color === color && square.type !== "k");
+
+  if (!pieces.length) {
+    return false;
+  }
+
+  if (pieces.length === 1 && (pieces[0].type === "n" || pieces[0].type === "b")) {
+    return false;
+  }
+
+  return true;
 }
 
 function computeTermination(chess) {
@@ -59,130 +147,229 @@ function computeTermination(chess) {
       termination: GAME_TERMINATION.CHECKMATE,
       winner: chess.turn() === "w" ? "black" : "white",
       score: chess.turn() === "w" ? "0-1" : "1-0",
-      reason: "Checkmate"
+      reason: chess.turn() === "w" ? "Échec et mat — les noirs gagnent" : "Échec et mat — les blancs gagnent"
     };
   }
+
+  const draw = (termination, reason) => ({ termination, winner: "draw", score: "1/2-1/2", reason });
 
   if (chess.isStalemate()) {
-    return {
-      termination: GAME_TERMINATION.STALEMATE,
-      winner: "draw",
-      score: "1/2-1/2",
-      reason: "Stalemate"
-    };
-  }
-
-  if (chess.isThreefoldRepetition()) {
-    return {
-      termination: GAME_TERMINATION.THREEFOLD,
-      winner: "draw",
-      score: "1/2-1/2",
-      reason: "Threefold repetition"
-    };
+    return draw(GAME_TERMINATION.STALEMATE, "Pat");
   }
 
   if (chess.isInsufficientMaterial()) {
-    return {
-      termination: GAME_TERMINATION.INSUFFICIENT,
-      winner: "draw",
-      score: "1/2-1/2",
-      reason: "Insufficient material"
-    };
+    return draw(GAME_TERMINATION.INSUFFICIENT, "Matériel insuffisant");
   }
 
-  if (chess.isDraw()) {
-    return {
-      termination: GAME_TERMINATION.DRAW,
-      winner: "draw",
-      score: "1/2-1/2",
-      reason: "Draw"
-    };
+  if (chess.isThreefoldRepetition()) {
+    return draw(GAME_TERMINATION.THREEFOLD, "Triple répétition");
+  }
+
+  if (chess.isDrawByFiftyMoves()) {
+    return draw(GAME_TERMINATION.FIFTY_MOVES, "Règle des 50 coups");
   }
 
   return null;
 }
 
+function timeoutResult(chess, flaggedColor) {
+  const opponent = flaggedColor === "w" ? "b" : "w";
+
+  if (!hasMatingMaterial(chess, opponent)) {
+    return {
+      winner: "draw",
+      termination: GAME_TERMINATION.TIMEOUT_VS_INSUFFICIENT,
+      reason: "Temps écoulé, mais l’adversaire ne peut plus mater",
+      score: "1/2-1/2"
+    };
+  }
+
+  return flaggedColor === "w"
+    ? { winner: "black", termination: GAME_TERMINATION.TIMEOUT, reason: "Temps écoulé pour les blancs", score: "0-1" }
+    : { winner: "white", termination: GAME_TERMINATION.TIMEOUT, reason: "Temps écoulé pour les noirs", score: "1-0" };
+}
+
 async function applyRatedOutcome(game) {
   if (!game.isRated || !game.whitePlayer || !game.blackPlayer) {
-    return;
+    return null;
   }
 
-  const whiteUser = await User.findById(game.whitePlayer);
-  const blackUser = await User.findById(game.blackPlayer);
+  const [whiteUser, blackUser] = await Promise.all([
+    User.findById(idOf(game.whitePlayer)),
+    User.findById(idOf(game.blackPlayer))
+  ]);
 
   if (!whiteUser || !blackUser) {
-    return;
+    return null;
   }
 
-  let whiteScore = 0.5;
-  let blackScore = 0.5;
+  const winner = game.result.winner;
+  const whiteScore = winner === "white" ? 1 : winner === "black" ? 0 : 0.5;
+  const blackScore = 1 - whiteScore;
 
-  if (game.result.winner === "white") {
-    whiteScore = 1;
-    blackScore = 0;
-    whiteUser.wins += 1;
-    blackUser.losses += 1;
-  } else if (game.result.winner === "black") {
-    whiteScore = 0;
-    blackScore = 1;
-    whiteUser.losses += 1;
-    blackUser.wins += 1;
-  } else {
-    whiteUser.draws += 1;
-    blackUser.draws += 1;
-  }
+  const whiteNext = calculateElo(whiteUser.rating, blackUser.rating, whiteScore, whiteUser.gamesPlayed);
+  const blackNext = calculateElo(blackUser.rating, whiteUser.rating, blackScore, blackUser.gamesPlayed);
+  const whiteDelta = whiteNext - whiteUser.rating;
+  const blackDelta = blackNext - blackUser.rating;
 
-  const whiteInitialRating = whiteUser.rating;
-  const blackInitialRating = blackUser.rating;
+  const counters = (score) => ({
+    gamesPlayed: 1,
+    wins: score === 1 ? 1 : 0,
+    losses: score === 0 ? 1 : 0,
+    draws: score === 0.5 ? 1 : 0,
+    rating: 0
+  });
 
-  whiteUser.gamesPlayed += 1;
-  blackUser.gamesPlayed += 1;
-  whiteUser.rating = calculateElo(whiteInitialRating, blackInitialRating, whiteScore);
-  blackUser.rating = calculateElo(blackInitialRating, whiteInitialRating, blackScore);
+  const whiteInc = { ...counters(whiteScore), rating: whiteDelta };
+  const blackInc = { ...counters(blackScore), rating: blackDelta };
 
-  await Promise.all([whiteUser.save(), blackUser.save()]);
+  // $inc atomique : pas d’écrasement si le joueur termine deux parties en même temps.
+  await Promise.all([
+    User.updateOne({ _id: whiteUser._id }, { $inc: whiteInc }),
+    User.updateOne({ _id: blackUser._id }, { $inc: blackInc })
+  ]);
+
+  return { white: whiteDelta, black: blackDelta };
 }
 
+async function populate(gameId) {
+  return Game.findById(gameId).populate("whitePlayer blackPlayer", PLAYER_FIELDS);
+}
+
+// À appeler uniquement sous verrou.
 async function finalizeGame(game, result) {
-  game.status = GAME_STATUS.COMPLETED;
-  game.result = result;
-  await game.save();
-  await applyRatedOutcome(game);
-  return Game.findById(game._id).populate("whitePlayer blackPlayer", "username rating avatar");
+  const plain = game.toObject({ depopulate: true });
+  const updated = await Game.findOneAndUpdate(
+    { _id: game._id, status: GAME_STATUS.ONGOING },
+    {
+      $set: {
+        status: GAME_STATUS.COMPLETED,
+        result,
+        clocks: plain.clocks,
+        currentFen: plain.currentFen,
+        pgn: plain.pgn,
+        moves: plain.moves
+      }
+    },
+    { returnDocument: "after" }
+  );
+
+  if (!updated) {
+    // Déjà terminée par une autre action : on renvoie l’état réel.
+    return populate(game._id);
+  }
+
+  clearClockTimer(game._id);
+
+  try {
+    const ratingChange = await applyRatedOutcome(updated);
+    if (ratingChange) {
+      await Game.updateOne({ _id: updated._id }, { $set: { "result.ratingChange": ratingChange } });
+    }
+  } catch (error) {
+    logger.error("rating_update_failed", { gameId: String(game._id), error: error.message });
+  }
+
+  return populate(game._id);
 }
 
+/* --------------------------- Horloges --------------------------- */
+
+function remainingFor(game, color, now = Date.now()) {
+  const field = color === "w" ? "whiteRemainingMs" : "blackRemainingMs";
+  const base = game.clocks[field];
+
+  if (game.status !== GAME_STATUS.ONGOING || game.clocks.activeColor !== color) {
+    return base;
+  }
+
+  const lastTickAt = new Date(game.clocks.lastTickAt || now).getTime();
+  return base - Math.max(0, now - lastTickAt);
+}
+
+// Décompte le temps du joueur au trait. Renvoie la couleur tombée, sinon null.
 function tickClock(game, actingColor, now = new Date()) {
   if (!game.clocks?.initialMs || game.status !== GAME_STATUS.ONGOING) {
     return null;
   }
 
   const field = actingColor === "w" ? "whiteRemainingMs" : "blackRemainingMs";
-  const lastTickAt = new Date(game.clocks.lastTickAt || now);
-  const elapsed = Math.max(0, now.getTime() - lastTickAt.getTime());
-  game.clocks[field] -= elapsed;
+  const remaining = remainingFor(game, actingColor, now.getTime());
 
-  if (game.clocks[field] <= 0) {
+  if (remaining <= 0) {
     game.clocks[field] = 0;
-    return actingColor === "w"
-      ? {
-          winner: "black",
-          termination: GAME_TERMINATION.TIMEOUT,
-          reason: "White ran out of time",
-          score: "0-1"
-        }
-      : {
-          winner: "white",
-          termination: GAME_TERMINATION.TIMEOUT,
-          reason: "Black ran out of time",
-          score: "1-0"
-        };
+    game.clocks.lastTickAt = now;
+    return actingColor;
   }
 
-  game.clocks[field] += game.clocks.incrementMs;
+  game.clocks[field] = remaining + game.clocks.incrementMs;
   game.clocks.activeColor = actingColor === "w" ? "b" : "w";
   game.clocks.lastTickAt = now;
   return null;
 }
+
+const clockTimers = new Map();
+
+function clearClockTimer(gameId) {
+  const key = String(gameId);
+  const timer = clockTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    clockTimers.delete(key);
+  }
+}
+
+// Seules les parties en ligne ont une horloge arbitrée par le serveur en continu :
+// si un joueur part, son drapeau tombe quand même.
+function scheduleClockTimer(game) {
+  clearClockTimer(game._id);
+
+  if (game.mode !== GAME_MODES.ONLINE || game.status !== GAME_STATUS.ONGOING || !game.clocks?.initialMs) {
+    return;
+  }
+
+  const remaining = remainingFor(game, game.clocks.activeColor);
+  const delay = Math.min(Math.max(0, remaining) + 50, 2 ** 31 - 1);
+  const timer = setTimeout(() => {
+    clockTimers.delete(String(game._id));
+    enforceTimeout(game._id)
+      .then((finished) => {
+        if (finished) {
+          gameEvents.emit("game:finished", finished);
+        }
+      })
+      .catch((error) => logger.error("clock_enforce_failed", { gameId: String(game._id), error: error.message }));
+  }, delay);
+
+  if (typeof timer.unref === "function") {
+    timer.unref();
+  }
+
+  clockTimers.set(String(game._id), timer);
+}
+
+// Termine la partie si le joueur au trait n’a plus de temps. Renvoie la partie finie ou null.
+async function enforceTimeout(gameId) {
+  return withGameLock(gameId, async () => {
+    const game = await populate(gameId);
+
+    if (!game || game.status !== GAME_STATUS.ONGOING || !game.clocks?.initialMs) {
+      return null;
+    }
+
+    const color = game.clocks.activeColor;
+    if (remainingFor(game, color) > 0) {
+      scheduleClockTimer(game);
+      return null;
+    }
+
+    game.clocks[color === "w" ? "whiteRemainingMs" : "blackRemainingMs"] = 0;
+    game.clocks.lastTickAt = new Date();
+    return finalizeGame(game, timeoutResult(rebuildChess(game), color));
+  });
+}
+
+/* --------------------------- Parties --------------------------- */
 
 async function createGame({
   mode,
@@ -193,168 +380,260 @@ async function createGame({
   timeControl
 }) {
   const chess = new Chess();
-  const clocks = parseTimeControl(timeControl);
+  const { initialMinutes, incrementSeconds } = normalizeTimeControl(timeControl);
+  const initialMs = initialMinutes * 60 * 1000;
 
   const game = await Game.create({
     mode,
     whitePlayer,
     blackPlayer,
-    aiLevel,
-    isRated,
+    aiLevel: mode === GAME_MODES.AI ? normalizeAiLevel(aiLevel) : null,
+    isRated: Boolean(isRated && mode === GAME_MODES.ONLINE),
     currentFen: chess.fen(),
     clocks: {
-      ...clocks,
-      whiteRemainingMs: clocks.initialMs,
-      blackRemainingMs: clocks.initialMs,
+      initialMs,
+      incrementMs: incrementSeconds * 1000,
+      whiteRemainingMs: initialMs,
+      blackRemainingMs: initialMs,
       activeColor: "w",
       lastTickAt: new Date()
     },
     status: GAME_STATUS.ONGOING
   });
 
-  return Game.findById(game._id).populate("whitePlayer blackPlayer", "username rating avatar");
+  scheduleClockTimer(game);
+  return populate(game._id);
 }
 
 async function findGameById(gameId) {
-  const game = await Game.findById(gameId).populate("whitePlayer blackPlayer", "username rating avatar");
+  const game = await populate(gameId);
 
   if (!game) {
-    throw new AppError("Game not found.", 404);
+    throw new AppError("Partie introuvable.", 404);
   }
 
   return game;
 }
 
-async function applyMove({ gameId, userId, move }) {
+// Lecture : si le drapeau est tombé entre-temps, on le constate avant de répondre.
+async function getGameState(gameId) {
   const game = await findGameById(gameId);
 
-  if (game.status !== GAME_STATUS.ONGOING) {
-    throw new AppError("This game is no longer active.", 400);
+  if (game.status === GAME_STATUS.ONGOING && game.clocks?.initialMs) {
+    if (remainingFor(game, game.clocks.activeColor) <= 0) {
+      const finished = await enforceTimeout(game._id);
+      if (finished) {
+        gameEvents.emit("game:finished", finished);
+        return finished;
+      }
+    }
   }
 
-  const chess = new Chess(game.currentFen);
-  const actingColor = chess.turn();
-  const playerColor = getColorFromUser(game, userId);
-
-  if (game.mode === GAME_MODES.ONLINE && actingColor !== playerColor) {
-    throw new AppError("It is not your turn.", 400);
-  }
-
-  if (game.mode === GAME_MODES.AI && playerColor && actingColor !== playerColor) {
-    throw new AppError("Wait for the engine move.", 400);
-  }
-
-  const timeoutResult = tickClock(game, actingColor, new Date());
-  if (timeoutResult) {
-    return finalizeGame(game, timeoutResult);
-  }
-
-  const playedMove = chess.move({
-    from: move.from,
-    to: move.to,
-    promotion: move.promotion || "q"
-  });
-
-  if (!playedMove) {
-    throw new AppError("Illegal move.", 400);
-  }
-
-  game.currentFen = chess.fen();
-  game.pgn = chess.pgn();
-  game.moves.push({
-    from: playedMove.from,
-    to: playedMove.to,
-    san: playedMove.san,
-    lan: `${playedMove.from}${playedMove.to}${playedMove.promotion || ""}`,
-    piece: playedMove.piece,
-    color: playedMove.color,
-    flags: playedMove.flags,
-    promotion: playedMove.promotion || "",
-    fenAfter: chess.fen(),
-    moveNumber: game.moves.length + 1,
-    playedAt: new Date()
-  });
-
-  const termination = computeTermination(chess);
-
-  if (termination) {
-    return finalizeGame(game, termination);
-  }
-
-  await game.save();
-  return Game.findById(game._id).populate("whitePlayer blackPlayer", "username rating avatar");
+  return game;
 }
 
-async function playAiMove(gameId) {
+function assertCanMove(game, { actingColor, userId, actor }) {
+  if (game.mode === GAME_MODES.ONLINE) {
+    const playerColor = getColorFromUser(game, userId);
+
+    if (!playerColor) {
+      throw new AppError("Tu ne participes pas à cette partie.", 403);
+    }
+
+    if (actingColor !== playerColor) {
+      throw new AppError("Ce n’est pas ton tour.", 409);
+    }
+
+    return;
+  }
+
+  if (game.mode === GAME_MODES.AI) {
+    const engineColor = game.whitePlayer ? "b" : "w";
+
+    if (actingColor === engineColor) {
+      if (actor !== "engine") {
+        throw new AppError("Attends le coup de l’IA.", 409);
+      }
+      return;
+    }
+
+    const ownerId = idOf(game.whitePlayer) || idOf(game.blackPlayer);
+    if (!userId || String(userId) !== ownerId) {
+      throw new AppError("Tu ne participes pas à cette partie.", 403);
+    }
+
+    return;
+  }
+
+  // Local : une partie créée par un joueur connecté lui appartient.
+  const ownerId = idOf(game.whitePlayer);
+  if (ownerId && String(userId) !== ownerId) {
+    throw new AppError("Tu ne participes pas à cette partie.", 403);
+  }
+}
+
+async function applyMove({ gameId, userId, move, actor = "player" }) {
+  const cleanMove = validateMovePayload(move);
+
+  const finished = await withGameLock(gameId, async () => {
+    const game = await findGameById(gameId);
+
+    if (game.status !== GAME_STATUS.ONGOING) {
+      throw new AppError("Cette partie est terminée.", 409);
+    }
+
+    const chess = rebuildChess(game);
+    const actingColor = chess.turn();
+
+    assertCanMove(game, { actingColor, userId, actor });
+
+    const flagged = tickClock(game, actingColor, new Date());
+    if (flagged) {
+      return { game: await finalizeGame(game, timeoutResult(chess, flagged)), ended: true };
+    }
+
+    const piece = chess.get(cleanMove.from);
+    const isPromotion =
+      piece?.type === "p" &&
+      ((piece.color === "w" && cleanMove.to[1] === "8") || (piece.color === "b" && cleanMove.to[1] === "1"));
+
+    let playedMove;
+    try {
+      playedMove = chess.move({
+        from: cleanMove.from,
+        to: cleanMove.to,
+        ...(isPromotion ? { promotion: cleanMove.promotion || "q" } : {})
+      });
+    } catch (error) {
+      throw new AppError("Coup illégal.", 400);
+    }
+
+    game.currentFen = chess.fen();
+    game.pgn = chess.pgn();
+    game.moves.push({
+      from: playedMove.from,
+      to: playedMove.to,
+      san: playedMove.san,
+      lan: playedMove.from + playedMove.to + (playedMove.promotion || ""),
+      piece: playedMove.piece,
+      color: playedMove.color,
+      flags: playedMove.flags,
+      promotion: playedMove.promotion || "",
+      fenAfter: chess.fen(),
+      moveNumber: game.moves.length + 1,
+      playedAt: new Date()
+    });
+
+    const termination = computeTermination(chess);
+
+    if (termination) {
+      return { game: await finalizeGame(game, termination), ended: true };
+    }
+
+    await game.save();
+    const saved = await populate(game._id);
+    scheduleClockTimer(saved);
+    return { game: saved, ended: false };
+  });
+
+  return finished.game;
+}
+
+const aiInFlight = new Set();
+
+async function playAiMove({ gameId, userId }) {
   const game = await findGameById(gameId);
 
   if (game.mode !== GAME_MODES.AI) {
-    throw new AppError("AI move is only available for AI games.", 400);
+    throw new AppError("Le coup de l’IA n’existe qu’en partie contre l’IA.", 400);
+  }
+
+  const ownerId = idOf(game.whitePlayer) || idOf(game.blackPlayer);
+  if (!userId || String(userId) !== ownerId) {
+    throw new AppError("Tu ne participes pas à cette partie.", 403);
   }
 
   if (game.status !== GAME_STATUS.ONGOING) {
-    throw new AppError("This game is no longer active.", 400);
+    throw new AppError("Cette partie est terminée.", 409);
   }
 
-  const chess = new Chess(game.currentFen);
-  const activeSideOwner = chess.turn() === "w" ? game.whitePlayer : game.blackPlayer;
+  const chess = rebuildChess(game);
+  const engineColor = game.whitePlayer ? "b" : "w";
 
-  if (activeSideOwner) {
-    throw new AppError("It is not the engine turn.", 400);
+  if (chess.turn() !== engineColor) {
+    throw new AppError("Ce n’est pas le tour de l’IA.", 409);
   }
 
-  const bestMove = await getBestMove({
-    fen: chess.fen(),
-    level: game.aiLevel || 8
-  });
+  const key = String(game._id);
+  if (aiInFlight.has(key)) {
+    throw new AppError("L’IA réfléchit déjà.", 409);
+  }
 
-  return applyMove({
-    gameId,
-    userId: chess.turn() === "w" ? game.whitePlayer : game.blackPlayer,
-    move: {
-      from: bestMove.slice(0, 2),
-      to: bestMove.slice(2, 4),
-      promotion: bestMove.slice(4, 5) || "q"
-    }
-  });
+  aiInFlight.add(key);
+  try {
+    const bestMove = await getBestMove({ fen: chess.fen(), level: game.aiLevel });
+
+    return await applyMove({
+      gameId,
+      userId: null,
+      actor: "engine",
+      move: {
+        from: bestMove.slice(0, 2),
+        to: bestMove.slice(2, 4),
+        promotion: bestMove.slice(4, 5) || undefined
+      }
+    });
+  } finally {
+    aiInFlight.delete(key);
+  }
 }
 
 async function resignGame({ gameId, userId }) {
-  const game = await findGameById(gameId);
+  return withGameLock(gameId, async () => {
+    const game = await findGameById(gameId);
 
-  if (game.status !== GAME_STATUS.ONGOING) {
-    throw new AppError("This game is no longer active.", 400);
-  }
+    if (game.status !== GAME_STATUS.ONGOING) {
+      throw new AppError("Cette partie est terminée.", 409);
+    }
 
-  const playerColor = getColorFromUser(game, userId);
+    let resigningColor;
 
-  if (!playerColor && game.mode !== GAME_MODES.LOCAL) {
-    throw new AppError("You are not a participant in this game.", 403);
-  }
+    if (game.mode === GAME_MODES.LOCAL) {
+      const ownerId = idOf(game.whitePlayer);
+      if (ownerId && String(userId) !== ownerId) {
+        throw new AppError("Tu ne participes pas à cette partie.", 403);
+      }
+      // En local, c’est le camp au trait qui abandonne.
+      resigningColor = rebuildChess(game).turn();
+    } else {
+      resigningColor = getColorFromUser(game, userId);
+      if (!resigningColor) {
+        throw new AppError("Tu ne participes pas à cette partie.", 403);
+      }
+    }
 
-  const result =
-    playerColor === "w"
-      ? {
-          winner: "black",
-          termination: GAME_TERMINATION.RESIGNATION,
-          reason: "White resigned",
-          score: "0-1"
-        }
-      : {
-          winner: "white",
-          termination: GAME_TERMINATION.RESIGNATION,
-          reason: "Black resigned",
-          score: "1-0"
-        };
+    // Le temps écoulé jusqu’à l’abandon est décompté.
+    if (game.clocks?.initialMs && game.clocks.activeColor) {
+      const field = game.clocks.activeColor === "w" ? "whiteRemainingMs" : "blackRemainingMs";
+      game.clocks[field] = Math.max(0, remainingFor(game, game.clocks.activeColor));
+      game.clocks.lastTickAt = new Date();
+    }
 
-  return finalizeGame(game, result);
+    const result =
+      resigningColor === "w"
+        ? { winner: "black", termination: GAME_TERMINATION.RESIGNATION, reason: "Les blancs abandonnent", score: "0-1" }
+        : { winner: "white", termination: GAME_TERMINATION.RESIGNATION, reason: "Les noirs abandonnent", score: "1-0" };
+
+    return finalizeGame(game, result);
+  });
 }
 
 async function listGamesForUser(userId) {
   const games = await Game.find({
     $or: [{ whitePlayer: userId }, { blackPlayer: userId }]
   })
-    .populate("whitePlayer blackPlayer", "username rating avatar")
+    .select("-chat -moves.fenAfter")
+    .populate("whitePlayer blackPlayer", PLAYER_FIELDS)
     .sort({ createdAt: -1 })
     .limit(20);
 
@@ -362,30 +641,73 @@ async function listGamesForUser(userId) {
 }
 
 async function addChatMessage({ gameId, userId, message }) {
-  const game = await findGameById(gameId);
-  const sender = await User.findById(userId);
+  const cleanMessage = validateChatMessage(message);
 
-  if (!sender) {
-    throw new AppError("Sender not found.", 404);
-  }
+  return withGameLock(gameId, async () => {
+    const game = await findGameById(gameId);
 
-  game.chat.push({
-    sender: sender._id,
-    username: sender.username,
-    message: message.trim()
+    if (game.mode !== GAME_MODES.ONLINE) {
+      throw new AppError("Le chat est réservé aux parties en ligne.", 400);
+    }
+
+    if (!isParticipant(game, userId)) {
+      throw new AppError("Seuls les joueurs peuvent écrire dans ce chat.", 403);
+    }
+
+    if (game.chat.length >= CHAT_LIMITS.MAX_MESSAGES_PER_GAME) {
+      throw new AppError("Limite de messages atteinte pour cette partie.", 429);
+    }
+
+    const sender = await User.findById(userId).select("username");
+
+    if (!sender) {
+      throw new AppError("Expéditeur introuvable.", 404);
+    }
+
+    const entry = {
+      sender: sender._id,
+      username: sender.username,
+      message: cleanMessage,
+      createdAt: new Date()
+    };
+
+    await Game.updateOne({ _id: game._id }, { $push: { chat: entry } });
+    return entry;
   });
+}
 
-  await game.save();
-  return game.chat[game.chat.length - 1];
+// Au démarrage : réarme les horloges des parties en ligne encore en cours.
+async function resumeOnlineClocks() {
+  const games = await Game.find({ mode: GAME_MODES.ONLINE, status: GAME_STATUS.ONGOING });
+  games.forEach(scheduleClockTimer);
+  return games.length;
+}
+
+function stopAllClockTimers() {
+  for (const key of [...clockTimers.keys()]) {
+    clearClockTimer(key);
+  }
 }
 
 module.exports = {
   addChatMessage,
   applyMove,
   buildPublicGame,
+  computeTermination,
   createGame,
+  enforceTimeout,
   findGameById,
+  gameEvents,
+  getColorFromUser,
+  getGameState,
+  hasMatingMaterial,
+  isParticipant,
   listGamesForUser,
   playAiMove,
-  resignGame
+  rebuildChess,
+  resignGame,
+  resumeOnlineClocks,
+  stopAllClockTimers,
+  timeoutResult,
+  withGameLock
 };

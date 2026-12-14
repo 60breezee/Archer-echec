@@ -1,39 +1,43 @@
 require("dotenv").config();
 
-const http = require("http");
-const { Server } = require("socket.io");
-const app = require("./app");
+const mongoose = require("mongoose");
+const createServer = require("./lib/createServer");
+const logger = require("./utils/logger");
 const { connectDatabase } = require("./config/db");
-const registerGameSocketHandlers = require("./sockets");
+const { assertRequiredEnv } = require("./config/env");
+const { resumeOnlineClocks, stopAllClockTimers } = require("./services/game.service");
 
 async function startServer() {
+  assertRequiredEnv();
   await connectDatabase();
-  const allowedOrigins = (process.env.CLIENT_URLS || process.env.CLIENT_URL || "")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
 
-  if (!allowedOrigins.length) {
-    allowedOrigins.push("http://localhost:5173", "http://127.0.0.1:5173");
-  }
-
-  const server = http.createServer(app);
-  const io = new Server(server, {
-    cors: {
-      origin: allowedOrigins,
-      credentials: true
-    }
-  });
-
-  registerGameSocketHandlers(io);
-
+  const { server, io } = createServer();
+  const resumed = await resumeOnlineClocks();
   const port = process.env.PORT || 5000;
+
   server.listen(port, "0.0.0.0", () => {
-    console.log(`Backend listening on port ${port}`);
+    logger.info("server_started", { port: Number(port), resumedClocks: resumed });
   });
+
+  const shutdown = (signal) => {
+    logger.info("shutdown", { signal });
+    stopAllClockTimers();
+    io.close();
+    server.close(() => {
+      mongoose.connection.close(false).finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
+process.on("unhandledRejection", (reason) => {
+  logger.error("unhandled_rejection", { error: reason instanceof Error ? reason.message : String(reason) });
+});
+
 startServer().catch((error) => {
-  console.error("Startup error:", error);
+  logger.error("startup_failed", { error: error.message });
   process.exit(1);
 });

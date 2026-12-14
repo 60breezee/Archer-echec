@@ -1,40 +1,55 @@
-const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const AppError = require("../utils/AppError");
 const catchAsync = require("../utils/catchAsync");
+const { verifyToken } = require("../services/token.service");
 
-const protect = catchAsync(async (req, res, next) => {
+function extractBearer(req) {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return next(new AppError("Authentication required.", 401));
+    return null;
   }
 
-  const token = authHeader.split(" ")[1];
-  const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  const user = await User.findById(decoded.id);
+  return authHeader.slice(7).trim() || null;
+}
+
+async function resolveUser(token) {
+  const decoded = verifyToken(token);
+  return User.findById(decoded.id);
+}
+
+const protect = catchAsync(async (req, res, next) => {
+  const token = extractBearer(req);
+
+  if (!token) {
+    return next(new AppError("Connexion requise.", 401));
+  }
+
+  const user = await resolveUser(token);
 
   if (!user) {
-    return next(new AppError("User no longer exists.", 401));
+    return next(new AppError("Ce compte n’existe plus.", 401));
   }
 
   req.user = user;
   next();
 });
 
+// Authentification facultative : un jeton absent ou invalide = visiteur anonyme.
 const optionalProtect = catchAsync(async (req, res, next) => {
-  const authHeader = req.headers.authorization;
+  const token = extractBearer(req);
 
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  if (!token) {
     return next();
   }
 
-  const token = authHeader.split(" ")[1];
-  const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  const user = await User.findById(decoded.id);
-
-  if (user) {
-    req.user = user;
+  try {
+    const user = await resolveUser(token);
+    if (user) {
+      req.user = user;
+    }
+  } catch (error) {
+    // Jeton expiré ou falsifié : on continue en anonyme.
   }
 
   next();
@@ -42,5 +57,6 @@ const optionalProtect = catchAsync(async (req, res, next) => {
 
 module.exports = {
   optionalProtect,
-  protect
+  protect,
+  resolveUser
 };

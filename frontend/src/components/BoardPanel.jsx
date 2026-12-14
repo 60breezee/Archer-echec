@@ -1,5 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Chess } from "chess.js";
 import { Chessboard } from "react-chessboard";
+import { buildCustomPieces } from "../utils/pieces";
+
+const CUSTOM_PIECES = buildCustomPieces();
+
+// Largeur utile (sans le padding) : évite que le plateau déborde de son cadre.
+function contentWidth(element) {
+  const style = window.getComputedStyle(element);
+  return element.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0);
+}
+const flat = (color) => `linear-gradient(${color}, ${color})`;
 
 function BoardPanel({
   position,
@@ -7,8 +18,11 @@ function BoardPanel({
   boardTheme,
   onPieceDrop,
   onSquareClick,
+  isDraggablePiece,
   selectedSquare,
-  legalTargets
+  legalTargets,
+  lastMove = null,
+  checkSquare = ""
 }) {
   const frameRef = useRef(null);
   const [boardWidth, setBoardWidth] = useState(0);
@@ -23,7 +37,7 @@ function BoardPanel({
         return;
       }
 
-      setBoardWidth(Math.max(240, Math.floor(frameRef.current.clientWidth)));
+      setBoardWidth(Math.max(240, Math.floor(contentWidth(frameRef.current))));
     };
 
     updateBoardWidth();
@@ -41,24 +55,66 @@ function BoardPanel({
     };
   }, []);
 
-  const customSquareStyles = legalTargets.reduce(
-    (styles, square) => ({
-      ...styles,
-      [square]: {
-        background:
-          square === selectedSquare
-            ? boardTheme.selectedTarget
-            : boardTheme.targetMarker
-      }
-    }),
-    selectedSquare
-      ? {
-          [selectedSquare]: {
-            boxShadow: `inset 0 0 0 4px ${boardTheme.selectedOutline}`
-          }
+  const customSquareStyles = useMemo(() => {
+    let chess = null;
+
+    try {
+      chess = new Chess(position);
+    } catch {
+      chess = null;
+    }
+
+    // Les couches sont empilées de bas en haut : dernier coup, échec, sélection, puis repères de coups.
+    const layers = {};
+    const push = (square, layer) => {
+      layers[square] = [layer, ...(layers[square] || [])];
+    };
+
+    if (lastMove) {
+      [lastMove.from, lastMove.to].forEach((square) => square && push(square, flat(boardTheme.lastMove)));
+    }
+
+    if (checkSquare) {
+      push(checkSquare, boardTheme.check);
+    }
+
+    if (selectedSquare) {
+      push(selectedSquare, flat(boardTheme.selected));
+    }
+
+    legalTargets.forEach((square) => {
+      const isCapture = chess && chess.get(square);
+      push(square, isCapture ? boardTheme.captureMarker : boardTheme.targetMarker);
+    });
+
+    // Veinage continu : chaque case reçoit la tranche correspondante d'une même texture.
+    if (boardTheme.grain && boardWidth) {
+      const size = boardWidth / 8;
+
+      for (let rank = 0; rank < 8; rank += 1) {
+        for (let file = 0; file < 8; file += 1) {
+          const square = "abcdefgh"[file] + (8 - rank);
+          const col = boardOrientation === "white" ? file : 7 - file;
+          const row = boardOrientation === "white" ? rank : 7 - rank;
+          const layer = `${boardTheme.grain} ${-col * size}px ${-row * size}px / ${boardWidth}px ${boardWidth}px`;
+          layers[square] = [...(layers[square] || []), layer];
         }
-      : {}
-  );
+      }
+    }
+
+    const styles = Object.fromEntries(
+      Object.entries(layers).map(([square, list]) => [square, { background: list.join(", ") }])
+    );
+
+    if (selectedSquare) {
+      styles[selectedSquare] = {
+        ...(styles[selectedSquare] || {}),
+        boxShadow: `inset 0 0 0 3px ${boardTheme.selectedOutline}`
+      };
+    }
+
+    return styles;
+  }, [position, boardTheme, selectedSquare, legalTargets, lastMove, checkSquare, boardWidth, boardOrientation]);
 
   return (
     <section
@@ -77,15 +133,20 @@ function BoardPanel({
             position={position}
             boardOrientation={boardOrientation}
             arePiecesDraggable
+            isDraggablePiece={isDraggablePiece}
             onPieceDrop={onPieceDrop}
             onSquareClick={onSquareClick}
+            animationDuration={boardTheme.animation}
+            customPieces={CUSTOM_PIECES}
             customBoardStyle={{
-              borderRadius: "22px",
+              borderRadius: boardTheme.radius,
               boxShadow: boardTheme.boardShadow
             }}
             customDarkSquareStyle={{ backgroundColor: boardTheme.darkSquare }}
             customLightSquareStyle={{ backgroundColor: boardTheme.lightSquare }}
             customSquareStyles={customSquareStyles}
+            customNotationStyle={boardTheme.notation}
+            customDropSquareStyle={{ boxShadow: `inset 0 0 0 3px ${boardTheme.selectedOutline}` }}
           />
         )}
       </div>
